@@ -9,6 +9,8 @@ const mix = (a, b, t) => add(a, mul(sub(b, a), t)),
   dist = (a, b) => Math.hypot(...sub(a, b)),
   ease = (t) => t * t * (3 - 2 * t);
 const angleDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+let lens = 1,
+  pullback = null;
 const center = [24, 2, 3],
   halfFov = () => Math.max(0.46, (0.43 * innerHeight) / innerWidth);
 function look(pos, target) {
@@ -25,7 +27,7 @@ function basis({ pos, yaw, pitch }) {
     forward: [sx * cp, cx * cp, sp],
     right: [cx, -sx, 0],
     up: [-sx * sp, -cx * sp, cp],
-    angle: halfFov(),
+    angle: halfFov() * lens,
   };
 }
 function home() {
@@ -44,6 +46,8 @@ const entrances = world.doors.map(([x, y, z, side], idx) => {
   );
 });
 const stops = {};
+const showScreen =
+  !!world.screen && new URLSearchParams(location.search).get("wall") === "1";
 function stop(id, name, view, group) {
   stops[id] = { id, name, view, group };
 }
@@ -86,9 +90,9 @@ stop(
 );
 stop(
   24,
-  "Side passage",
-  look([39, 7.45, 1.7], [15, 7.4, 2]),
-  "Steps to the Anointing",
+  showScreen ? "Steps to the Anointing" : "Side passage",
+  look([32.3, 7.55, 1.7], [20, 7.12, 1.88]),
+  showScreen ? "Proposed entrance wall" : "Steps to the Anointing",
 );
 stop(
   25,
@@ -138,6 +142,7 @@ for (const [id, [r]] of Object.entries(world.rooms))
   obstacle(r, -5, id == 1 ? 8.1 : 7.12);
 for (const r of world.old) obstacle(r, -5, 11);
 for (const r of world.towers) obstacle(r, -5, 22.65);
+if (showScreen) obstacle([26.38, 4.96, 26.73, 7.82], 0, 3.65);
 obstacle([-1, -10, 15, 0], -5, 15.2);
 obstacle([15, -10, 21, 0], 11.9, 15.2);
 obstacle([15, -10, 21, -9.85], -5, 12);
@@ -173,6 +178,30 @@ function clear(a, b) {
 }
 const eyeHeight = 1.7;
 const levelForward = () => [Math.sin(camera.yaw), Math.cos(camera.yaw), 0];
+function terrainAt(x, y) {
+  const [xs, ys, heights] = world.ground;
+  const index = (a, v) => {
+    let lo = 0,
+      hi = a.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (a[mid] <= v) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const i = index(xs, x),
+    j = index(ys, y),
+    row = ys.length,
+    k = i * row + j;
+  const u = (x - xs[i]) / (xs[i + 1] - xs[i]),
+    v = (y - ys[j]) / (ys[j + 1] - ys[j]);
+  return (
+    heights[k] * (1 - Math.max(u, v)) +
+    heights[k + row + 1] * Math.min(u, v) +
+    heights[u > v ? k + row : k + 1] * Math.abs(u - v)
+  );
+}
 function floorAt([x, y, z]) {
   if (x > 15 && x < 21 && y < 0 && y > -10) {
     // Choose the nearest copy of this ramp, including on the way down.
@@ -206,7 +235,21 @@ function floorAt([x, y, z]) {
       return 0.64 * (1 - Math.max(x - right, front - y) / 1.48);
   }
   if (x >= -5 && x <= 60 && y >= -41 && y <= 66) return 0;
-  return -3.2;
+  return terrainAt(x, y);
+}
+function flightFloor(p) {
+  const [x, y] = p;
+  // Leave clearance outside the retaining wall, including its vertical faces.
+  if (
+    x >= -5.6 &&
+    x <= 60.6 &&
+    y >= -41.6 &&
+    y <= 66.6 &&
+    (x < 9.7 || x > 19.3) &&
+    y < -40
+  )
+    return 1.5;
+  return Math.max(terrainAt(x, y), floorAt(p)) + 0.8;
 }
 function guard([x, y, z]) {
   // Match the terrace rail and the two open approaches in build.py.
@@ -255,8 +298,8 @@ function moveBy(v) {
       if (mode === "walk") {
         if (guard(p) || Math.abs(floor - floorAt(camera.pos)) > 0.3) continue;
         p[2] = floor + eyeHeight;
-      } else if (axis === 2) p[2] = clamp(p[2], floor + 0.8, 175);
-      else if (p[2] < floor + 0.8) continue;
+      } else if (axis === 2) p[2] = clamp(p[2], flightFloor(p), 175);
+      else if (p[2] < flightFloor(p)) continue;
       if (blocked(p)) continue;
       camera.pos = p;
       dirty = true;
@@ -295,7 +338,7 @@ function orbit(yaw, pitch, distance, target = pivot) {
   const n = Math.ceil(dist(camera.pos, pos) / 0.2);
   for (let i = 1; i <= n; i++) {
     const point = mix(camera.pos, pos, i / n);
-    if (point[2] < floorAt(point) + 0.8) return;
+    if (point[2] < flightFloor(point)) return;
   }
   camera = { pos, yaw, pitch };
   pivot = target;
@@ -303,6 +346,7 @@ function orbit(yaw, pitch, distance, target = pivot) {
   dirty = true;
 }
 function switchMode(next) {
+  endPullback();
   resetMotion();
   panel();
   hideTip();
@@ -386,8 +430,14 @@ const via = [
   [18, 12, 1.8],
   [18, 3, 1.8],
   [18, 0.95, 1.8],
-  [18, 7.45, 1.75],
-  [38, 7.45, 1.8],
+  [18, showScreen ? 8.65 : 7.45, 1.75],
+  [38, showScreen ? 8.65 : 7.45, 1.8],
+  ...(showScreen
+    ? [
+        [28, 8.65, 1.8],
+        [25, 8.65, 1.8],
+      ]
+    : []),
   [38, -7.8, 1.8],
   [34, -8.7, 1.8],
   [34, -37, 1.8],
@@ -492,6 +542,7 @@ function moveLeg(f, dt) {
 }
 function visit(i) {
   cancel();
+  endPullback();
   panel();
   hideTip();
   resetMotion();
@@ -581,6 +632,7 @@ function nextLeg() {
   }
 }
 function play() {
+  endPullback();
   panel();
   hideTip();
   resetMotion();
@@ -616,6 +668,10 @@ for (const [name, list] of [
   }
 }
 $("home").onclick = () => visit(28);
+$("compareWall").href = showScreen ? "?visit=24" : "?visit=24&wall=1";
+$("compareWall").textContent = showScreen
+  ? "View the open entrance"
+  : "Preview the entrance wall";
 for (const id of ["walk", "fly", "orbit"]) $(id).onclick = () => switchMode(id);
 $("play").onclick = play;
 $("menu").onclick = () => panel(true);
@@ -630,20 +686,92 @@ function selectPoint(x, y) {
   const id = gpu.pick(x, y);
   if (stops[id]) visit(id);
 }
+// The raised terrace has less than one metre behind the authored viewpoints.
+// A continuous crane move clears the railing first, then backs over the trees.
+// Keep the initial pose so the same scroll or pinch can be reversed.
+function endPullback() {
+  pullback = null;
+  lens = 1;
+  dirty = true;
+}
+function terraceZoom(amount) {
+  if (!pullback) {
+    pullback = { start: camera, mode, t: 0 };
+    modeTo("fly");
+    $("hint").textContent =
+      "Zoom out for the campus · Zoom in to return to the doors";
+  }
+  const f = pullback;
+  f.t = clamp(f.t + amount, 0, 4);
+  if (f.t < 0.0001) {
+    camera = f.start;
+    modeTo(f.mode);
+    endPullback();
+    return;
+  }
+  const [x, y, z] = f.start.pos;
+  const t = f.t;
+  const back = Math.max(0, t - 0.83);
+  const widen = ease(Math.min(1, t / 0.51));
+  const above = ease(Math.min(1, back / 2.4));
+  const pos = [
+    x + (24 - x) * above,
+    y - 1.08 * widen - 15 * Math.pow(back, 1.64),
+    z + 10.8 * t + 2.4 * back * back,
+  ];
+  const framing = look(pos, [x + (24 - x) * above, -33 + 35 * above, 3.7]);
+  const follow = ease(Math.min(1, t / 0.55));
+  camera = {
+    pos,
+    yaw: f.start.yaw + angleDiff(f.start.yaw, framing.yaw) * follow,
+    pitch: f.start.pitch + (framing.pitch - f.start.pitch) * follow,
+  };
+  lens = 1 + 0.79 * widen * (1 - ease(clamp((t - 0.78) / 1.4, 0, 1)));
+  dirty = true;
+}
 function zoom(amount) {
+  if (flight?.dest) {
+    wheel = clamp(wheel + amount, -0.65, 0.65);
+    return;
+  }
+  if (pullback) return terraceZoom(amount);
+  if (lens > 1 && amount < 0) {
+    const change = Math.max(amount, -Math.log(lens));
+    lens = Math.max(1, lens * Math.exp(change));
+    amount -= change;
+    dirty = true;
+    if (Math.abs(amount) < 1e-6) return;
+  }
   if (mode === "orbit") {
     orbit(
       camera.yaw,
       camera.pitch,
       clamp(radius * Math.exp(amount), 0.45, 215),
     );
-  } else
-    moveBy(
-      mul(
-        levelForward(),
-        -amount * (mode === "walk" ? 5 : clamp(camera.pos[2] * 0.55, 8, 36)),
-      ),
-    );
+  } else {
+    const start = camera.pos;
+    const speed = mode === "walk" ? 5 : clamp(start[2] * 0.55, 8, 36);
+    const delta = mul(levelForward(), -amount * speed);
+    if (
+      amount > 0 &&
+      start[1] >= -40.57 &&
+      start[1] < -33 &&
+      start[2] < 9 &&
+      start[0] >= -5 &&
+      start[0] <= 60 &&
+      delta[1] < 0 &&
+      (start[0] < 10.32 || start[0] > 18.68)
+    ) {
+      const fraction = clamp((-40.56 - start[1]) / delta[1], 0, 1);
+      moveBy(mul(delta, fraction));
+      if (fraction < 1) terraceZoom(amount * (1 - fraction));
+    } else moveBy(delta);
+  }
+}
+function prepareZoom() {
+  // Preserve a selected destination through trackpad momentum and pinch events.
+  if (!flight?.dest) cancel();
+  hideTip();
 }
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
@@ -672,7 +800,7 @@ canvas.onpointermove = (e) => {
   points.set(e.pointerId, [e.clientX, e.clientY]);
   if (points.size > 1) {
     const d = dist(...points.values());
-    cancel();
+    prepareZoom();
     zoom(Math.log(Math.max(1, pinch) / Math.max(1, d)));
     pinch = d;
     return;
@@ -682,6 +810,10 @@ canvas.onpointermove = (e) => {
     y = e.clientY - mouse.y;
   if (!dragged && Math.hypot(x, y) < 3) return;
   cancel();
+  if (pullback) {
+    pullback = null;
+    modeTo("fly");
+  }
   dragged = true;
   mouse.x = e.clientX;
   mouse.y = e.clientY;
@@ -730,8 +862,7 @@ canvas.onpointercancel = (e) => {
 canvas.onpointerleave = hideTip;
 canvas.onwheel = (e) => {
   e.preventDefault();
-  cancel();
-  hideTip();
+  prepareZoom();
   const delta =
     e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
   if (delta * wheel < 0) wheel = 0;
@@ -743,15 +874,16 @@ for (const [n, a] of [
 ]) {
   const b = $(n);
   b.onpointerdown = (e) => {
-    cancel();
+    prepareZoom();
     b.setPointerCapture(e.pointerId);
     hold = a;
-    zoom(a * 0.085);
+    wheel = 0;
+    zoom(a * 0.16);
   };
   b.onlostpointercapture = b.onpointerup = b.onpointercancel = () => (hold = 0);
   b.onclick = (e) => {
     if (!e.detail) {
-      cancel();
+      prepareZoom();
       zoom(a * 0.19);
     }
   };
@@ -798,6 +930,10 @@ window.onkeydown = (e) => {
     !/^Arrow(Up|Down)$/.test(e.code)
   )
     modeTo("fly");
+  if (pullback && !e.code.startsWith("Shift")) {
+    pullback = null;
+    modeTo("fly");
+  }
   keys.add(e.code);
 };
 window.onkeyup = (e) => keys.delete(e.code);
@@ -823,7 +959,7 @@ function frame(time) {
   }
   if (touring && !paused && !flight && (delay -= dt) <= 0) nextLeg();
   if (hold) zoom(hold * dt * 1.08);
-  if (Math.abs(wheel) > 0.0005) {
+  if (!flight && Math.abs(wheel) > 0.0005) {
     const d = wheel * (1 - Math.exp(-dt * 16));
     wheel -= d;
     zoom(d);
@@ -867,6 +1003,10 @@ function frame(time) {
     moveBy(mul(velocity, dt));
   }
   if (dirty) {
+    // Also protect transitions from manually chosen positions outside the campus.
+    const minimum =
+      mode === "walk" ? floorAt(camera.pos) + 0.8 : flightFloor(camera.pos);
+    if (camera.pos[2] < minimum) camera.pos[2] = minimum;
     gpu.draw(basis(camera));
     dirty = false;
   }

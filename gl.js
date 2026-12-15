@@ -7,11 +7,13 @@ async function renderer(canvas) {
   });
   if (!gl)
     throw new Error("Enable WebGL 2 in your browser to fly through the site.");
-  const data = await new Response(
-    new Blob([Uint8Array.from(atob(packed), (c) => c.charCodeAt(0))])
-      .stream()
-      .pipeThrough(new DecompressionStream("gzip")),
-  ).arrayBuffer();
+  const unpack = (encoded) =>
+    new Response(
+      new Blob([Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))])
+        .stream()
+        .pipeThrough(new DecompressionStream("gzip")),
+    ).arrayBuffer();
+  const data = await unpack(packed);
   const vertex = `#version 300 es
  precision highp float;
  layout(location=0) in vec3 pos;
@@ -272,8 +274,21 @@ async function renderer(canvas) {
   );
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   set(model, "ambientMap", 13);
-  const mesh = upload(new Uint8Array(data, 0, world.byteOffset));
-  const draws = world.batches.map(([start, count, instances]) => {
+  let vertices = new Uint8Array(data, 0, world.byteOffset);
+  const batches = world.batches.map((batch) => batch.slice());
+  if (showScreen) {
+    const option = new Uint8Array(await unpack(world.screen));
+    const combined = new Uint8Array(option.length + vertices.length);
+    combined.set(option);
+    combined.set(vertices, option.length);
+    vertices = combined;
+    // Prepend to the campus batch so the option casts shadows and appears in reflections.
+    batches.forEach(
+      (batch, i) => (batch[i === 0 ? 1 : 0] += option.length / world.stride),
+    );
+  }
+  const mesh = upload(vertices);
+  const draws = batches.map(([start, count, instances]) => {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh);
