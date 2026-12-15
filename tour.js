@@ -34,17 +34,61 @@ function home() {
   const d = clamp((1.56 * innerHeight) / innerWidth, 1, 1.25);
   return look(add(center, mul([63, -82, 72], d)), center);
 }
-const entrances = world.doors.map(([x, y, z, side], idx) => {
-  const length = idx >= 5 && idx <= 7 ? 4.15 : idx === 8 ? 4.25 : 5.3;
-  return look(
-    [
-      x + (side === "E" ? length : side === "W" ? -length : 0),
-      y + (side === "N" ? length : 0),
-      z + 1.78,
-    ],
-    [x, y, z + 1.55],
+// Centre each elevation on the whole wall. The stairs, opposite buildings
+// and the terrace rail limit how far back a visitor can stand.
+function frontage(id) {
+  const existing = id >= 13,
+    landing = id >= 6 && id <= 8;
+  const [x0, y0, x1, y1] = existing
+    ? world.old[id - 13]
+    : landing
+      ? [0, -3.25, 15, 0]
+      : world.rooms[id][0];
+  const face = existing ? "S" : world.doors[id - 1][3];
+  const base = existing ? 0 : world.doors[id - 1][2];
+  const height = existing
+    ? [5.96, 6.01, 8.46][id - 13]
+    : landing
+      ? 4.2
+      : id === 1
+        ? 5.55
+        : 4.55;
+  const side = face === "W" || face === "E";
+  const width = side ? y1 - y0 : x1 - x0;
+  const x = side ? (face === "W" ? x0 : x1) : (x0 + x1) / 2;
+  const y = side ? (y0 + y1) / 2 : face === "S" ? y0 : y1;
+  const distance = existing
+    ? 7.46
+    : [7.35, 7.6, 6.65, 6.65, 5.5, 4.9, 4.9, 4.9, 4.52, 10.6, 7.65, 4.48][
+        id - 1
+      ];
+  const eye = landing ? 1.88 : 1.7;
+  const pos = [
+    x + (side ? (face === "W" ? -distance : distance) : 0),
+    y + (side ? 0 : face === "S" ? -distance : distance),
+    base + eye,
+  ];
+  const top = Math.atan2(height + 0.23 - eye, distance - 0.15);
+  const bottom = Math.atan2(-eye, distance - (existing ? 1.48 : 0.52));
+  const pitch = (top + bottom) / 2 - (id === 15 ? 0.058 : 0);
+  const view = look(pos, [x, y, base + eye + distance * Math.tan(pitch)]);
+  const depth = (distance - 0.15) * Math.cos(pitch) - eye * Math.sin(pitch);
+  view.fit = [
+    (width / 2 + 0.15) / depth,
+    Math.tan(Math.max(top - pitch, pitch - bottom)),
+  ];
+  return view;
+}
+// Fit both axes independently so rotating a phone still shows both ends.
+function viewLens(view) {
+  if (!view.fit) return 1;
+  const [horizontal, vertical] = view.fit;
+  return Math.max(
+    1,
+    (horizontal * innerHeight) / innerWidth / 0.84 / halfFov(),
+    vertical / 0.78 / halfFov(),
   );
-});
+}
 const stops = {};
 const showScreen =
   !!world.screen && new URLSearchParams(location.search).get("wall") === "1";
@@ -52,11 +96,10 @@ function stop(id, name, view, group) {
   stops[id] = { id, name, view, group };
 }
 world.titles.forEach((name, i) => {
-  const x = i >= 12 ? (world.old[i - 12][0] + world.old[i - 12][2]) / 2 : 0;
   stop(
     i + 1,
     name,
-    i < 12 ? entrances[i] : look([x, -39.7, 2.15], [x, -33, 2.7]),
+    frontage(i + 1),
     i >= 12
       ? "Existing campus"
       : "Room " +
@@ -90,9 +133,9 @@ stop(
 );
 stop(
   24,
-  showScreen ? "Steps to the Anointing" : "Side passage",
+  "Steps to the Anointing",
   look([32.3, 7.55, 1.7], [20, 7.12, 1.88]),
-  showScreen ? "Proposed entrance wall" : "Steps to the Anointing",
+  showScreen ? "Proposed entrance wall" : "Entrance",
 );
 stop(
   25,
@@ -488,6 +531,7 @@ function leg(view, slow = false, path = null) {
     end = view;
   path = path || route(start.pos, end.pos);
   if (!path) {
+    lens = viewLens(end);
     camera = { ...end, pos: end.pos.slice() };
     dirty = true;
     return null;
@@ -498,6 +542,7 @@ function leg(view, slow = false, path = null) {
   const length = lengths.at(-1);
   return {
     start,
+    startLens: lens,
     end,
     path,
     lengths,
@@ -522,6 +567,7 @@ function moveLeg(f, dt) {
   );
   const a = f.start,
     b = f.end;
+  lens = f.startLens + (viewLens(b) - f.startLens) * u;
   camera = {
     pos,
     yaw: a.yaw + angleDiff(a.yaw, b.yaw) * u,
@@ -597,7 +643,6 @@ tour.push(
   20,
   spot("Above the courtyard", [18, 13, 12], [21, 38, 5]),
   25,
-  24,
   15,
   14,
   13,
@@ -648,7 +693,7 @@ function play() {
   playLabel();
 }
 for (const [name, list] of [
-  ["Campus", [28, 21, 22, 23, 20, 24, 25, 26]],
+  ["Campus", [28, 21, 22, 23, 20, 25, 26]],
   ["Steps to the Anointing", Array.from({ length: 12 }, (_, i) => i + 1)],
   ["Existing buildings", [13, 14, 15]],
   ["Towers", [16, 17, 18, 19]],
@@ -668,6 +713,8 @@ for (const [name, list] of [
   }
 }
 $("home").onclick = () => visit(28);
+$("compareWall").hidden =
+  !showScreen && new URLSearchParams(location.search).get("visit") !== "24";
 $("compareWall").href = showScreen ? "?visit=24" : "?visit=24&wall=1";
 $("compareWall").textContent = showScreen
   ? "View the open entrance"
@@ -691,12 +738,11 @@ function selectPoint(x, y) {
 // Keep the initial pose so the same scroll or pinch can be reversed.
 function endPullback() {
   pullback = null;
-  lens = 1;
   dirty = true;
 }
 function terraceZoom(amount) {
   if (!pullback) {
-    pullback = { start: camera, mode, t: 0 };
+    pullback = { start: camera, mode, startLens: lens, t: 0 };
     modeTo("fly");
     $("hint").textContent =
       "Zoom out for the campus · Zoom in to return to the doors";
@@ -705,6 +751,7 @@ function terraceZoom(amount) {
   f.t = clamp(f.t + amount, 0, 4);
   if (f.t < 0.0001) {
     camera = f.start;
+    lens = f.startLens;
     modeTo(f.mode);
     endPullback();
     return;
@@ -726,7 +773,11 @@ function terraceZoom(amount) {
     yaw: f.start.yaw + angleDiff(f.start.yaw, framing.yaw) * follow,
     pitch: f.start.pitch + (framing.pitch - f.start.pitch) * follow,
   };
-  lens = 1 + 0.79 * widen * (1 - ease(clamp((t - 0.78) / 1.4, 0, 1)));
+  const wide = Math.max(1.79, f.startLens);
+  lens =
+    1 +
+    (f.startLens - 1 + (wide - f.startLens) * widen) *
+      (1 - ease(clamp((t - 0.78) / 1.4, 0, 1)));
   dirty = true;
 }
 function zoom(amount) {
@@ -737,6 +788,7 @@ function zoom(amount) {
   if (pullback) return terraceZoom(amount);
   if (lens > 1 && amount < 0) {
     const change = Math.max(amount, -Math.log(lens));
+    delete camera.fit;
     lens = Math.max(1, lens * Math.exp(change));
     amount -= change;
     dirty = true;
@@ -943,6 +995,7 @@ window.onblur = () => {
   points.clear();
 };
 window.onresize = () => {
+  if (camera.fit) lens = viewLens(camera);
   dirty = true;
 };
 let before = 0;
@@ -1030,12 +1083,11 @@ renderer(canvas)
   .then((r) => {
     gpu = r;
     const start = Number(new URLSearchParams(location.search).get("visit"));
-    if (stops[start]) {
-      const s = stops[start];
-      camera = { ...s.view, pos: s.view.pos.slice() };
-      label(s);
-      arrive(start);
-    } else modeTo("orbit");
+    const s = stops[start] || stops[22];
+    camera = { ...s.view, pos: s.view.pos.slice() };
+    lens = viewLens(s.view);
+    label(s);
+    arrive(s.id);
     frame(performance.now());
     $("loading").hidden = true;
   })

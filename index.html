@@ -305,6 +305,13 @@
       [hidden] {
         display: none !important;
       }
+      @media (max-width: 810px) and (orientation: portrait) {
+        .tools {
+          top: 82px;
+          transform: none;
+          grid-auto-flow: column;
+        }
+      }
       @media (max-width: 810px) {
         header {
           top: 15px;
@@ -426,19 +433,29 @@
     </div>
     <footer>
       <div>
-        <small id="eyebrow">Aerial view</small>
-        <h1 id="name">Campus overview</h1>
-        <p id="hint">
-          Drag to orbit · Scroll to zoom · Click a building to visit
-        </p>
+        <small id="eyebrow">Steps to the Anointing</small>
+        <h1 id="name">Open courtyard</h1>
+        <p id="hint">Drag to look · Arrow keys or WASD to walk</p>
       </div>
       <nav>
         <nav class="glass mode">
           <button
+            id="walk"
+            class="on"
+            title="Walk at eye level"
+            aria-label="Walk"
+          >
+            <svg viewBox="0 0 24 24">
+              <circle cx="14" cy="4" r="2" />
+              <path
+                d="m5 13 3-4 5-1-2 6 4 2 1 5m-5-7-2 4-4 3m8-13 3 4 4 1"
+              /></svg
+            ><span>Walk</span>
+          </button>
+          <button
             id="orbit"
             title="Orbit the point in the middle of this view"
             aria-label="Orbit"
-            class="on"
           >
             <svg viewBox="0 0 24 24">
               <ellipse
@@ -456,14 +473,6 @@
               <path d="m3 10 18-7-7 18-3-8zM11 13 21 3" /></svg
             ><span>Fly</span>
           </button>
-          <button id="walk" title="Walk at eye level" aria-label="Walk">
-            <svg viewBox="0 0 24 24">
-              <circle cx="14" cy="4" r="2" />
-              <path
-                d="m5 13 3-4 5-1-2 6 4 2 1 5m-5-7-2 4-4 3m8-13 3 4 4 1"
-              /></svg
-            ><span>Walk</span>
-          </button>
         </nav>
         <button id="play" class="solid">
           <svg viewBox="0 0 24 24">
@@ -480,7 +489,9 @@
         </button>
       </div>
       <a href="mockups.html">Room mockups ↗</a>
-      <a id="compareWall" href="?visit=24&amp;wall=1">Preview the entrance wall</a>
+      <a hidden id="compareWall" href="?visit=24&amp;wall=1"
+        >Preview the entrance wall</a
+      >
       <div id="places"></div>
       <div id="instructions" hidden>
         <small>Explore</small>
@@ -535,8 +546,8 @@
       <div id="message">Preparing the 3D campus…</div>
       <a href="stills.html" hidden>Open layout images</a>
     </div>
-    <script src="world.js?v=39316b767b"></script>
-    <script src="gl.js?v=ad7b74400d"></script>
-    <script src="tour.js?v=fe994631a2"></script>
+    <script src="world.js?v=4153339729"></script>
+    <script src="gl.js?v=24a477c443"></script>
+    <script src="tour.js?v=006c5acd4c"></script>
   </body>
 </html>

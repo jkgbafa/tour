@@ -211,7 +211,10 @@ async function renderer(canvas) {
  void main(){
   vec3 r=normalize(forward+right*screen.x*aperture.x+up*screen.y*aperture.y);
   vec2 uv=vec2(.5-atan(r.y,r.x)/6.283185-.258,.5-asin(r.z)/3.141593);
-  color=vec4(mix(vec3(.82,.858,.87),texture(panorama,uv).rgb,smoothstep(-.02,.14,r.z)),1.);
+  // Longitude wraps across the sky. Keep mip selection continuous at the seam.
+  vec2 dx=dFdx(uv),dy=dFdy(uv);
+  dx.x-=round(dx.x);dy.x-=round(dy.x);
+  color=vec4(mix(vec3(.82,.858,.87),textureGrad(panorama,uv,dx,dy).rgb,smoothstep(-.02,.14,r.z)),1.);
  }`,
   );
   const loc = (p, n) => gl.getUniformLocation(p, n);
