@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <link rel="icon" href="data:," />
+    <title>Library of the Anointing · Explore in 3D</title>
+    <style>
+      :root {
+        font:
+          15px "Avenir Next",
+          system-ui,
+          sans-serif;
+        color: #fffaf1;
+        background: #1b271e;
+        --paper: #f7f2e7;
+        --dark: #1b3128;
+        --glass: #17261fe3;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      canvas,
+      body:after {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:active {
+        cursor: grabbing;
+      }
+      body.presenting :is(header, footer, .tools, #tip),
+      body.presenting:after {
+        display: none;
+      }
+      body:after {
+        content: "";
+        pointer-events: none;
+        background: linear-gradient(
+          #0c1c18a8,
+          transparent 20%,
+          transparent 68%,
+          #0b1715ab
+        );
+        z-index: 1;
+      }
+      header,
+      footer,
+      .tools,
+      #tip,
+      #loading,
+      aside {
+        position: fixed;
+        z-index: 2;
+      }
+      header,
+      footer {
+        left: 3%;
+        right: 3%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        pointer-events: none;
+        gap: 16px;
+      }
+      header {
+        top: 28px;
+      }
+      footer {
+        bottom: max(28px, env(safe-area-inset-bottom));
+        align-items: flex-end;
+      }
+      button,
+      nav,
+      a {
+        pointer-events: auto;
+      }
+      button,
+      a {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        border: 0;
+        text-decoration: none;
+        background: none;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #efae51;
+      }
+      button,
+      nav,
+      .side,
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      button {
+        padding: 12px 17px;
+        border-radius: 28px;
+        font-size: 14px;
+        font-weight: 550;
+        justify-content: center;
+        transition: background 0.18s;
+      }
+      button:hover,
+      button.on {
+        background: #ffffff30;
+      }
+      .brand {
+        font:
+          clamp(20px, 2.15vw, 32px) Georgia,
+          serif;
+        letter-spacing: -0.04em;
+        text-shadow: 0 1px 10px #0006;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex-shrink: 0;
+      }
+      .brand svg {
+        width: 46px;
+        height: 45px;
+        stroke-width: 1.45;
+      }
+      .solid {
+        background: var(--paper);
+        color: var(--dark);
+      }
+      .solid:hover {
+        background: white;
+      }
+      .glass,
+      aside,
+      #tip {
+        background: var(--glass);
+        backdrop-filter: blur(15px);
+        box-shadow: 0 3px 18px #0001;
+      }
+      .glass {
+        border-radius: 40px;
+        padding: 4px;
+        gap: 2px;
+      }
+      .glass button {
+        padding: 11px 14px;
+      }
+      #menu {
+        padding: 13px 22px;
+      }
+      #home {
+        padding: 12px 19px;
+      }
+      #play {
+        padding: 14px 24px;
+        background: var(--paper);
+        color: var(--dark);
+      }
+      #play:hover {
+        background: white;
+      }
+      .tools {
+        right: 3%;
+        top: 47%;
+        display: grid;
+        transform: translateY(-50%);
+        gap: 1px;
+        border-radius: 28px;
+      }
+      .tools button {
+        padding: 12px;
+      }
+      .tools svg {
+        width: 20px;
+        height: 20px;
+      }
+      p,
+      h1 {
+        margin: 0;
+      }
+      h1 {
+        font:
+          normal clamp(25px, 3.1vw, 47px) Georgia,
+          serif;
+        line-height: 1.07;
+        letter-spacing: -0.034em;
+        text-wrap: balance;
+        max-width: 51vw;
+        text-shadow: 0 1px 14px #0005;
+      }
+      small {
+        display: block;
+        font-size: 10px;
+        text-transform: uppercase;
+        font-weight: 650;
+        letter-spacing: 0.2em;
+        color: #ebd7ad;
+        margin-bottom: 9px;
+      }
+      #hint {
+        font-size: 13px;
+        opacity: 0.94;
+        margin-top: 11px;
+        text-shadow: 0 1px 4px #000a;
+      }
+      aside {
+        right: 2%;
+        top: 18px;
+        bottom: 18px;
+        width: min(385px, 96%);
+        border-radius: 20px;
+        z-index: 5;
+        padding: 20px 16px;
+        overflow: auto;
+        scrollbar-width: thin;
+      }
+      aside h2 {
+        margin: 0;
+        font:
+          26px Georgia,
+          serif;
+      }
+      aside .side {
+        justify-content: space-between;
+        margin: 0 6px 12px;
+      }
+      aside button:not(#close),
+      aside a {
+        border-radius: 8px;
+        width: 100%;
+        display: flex;
+        text-align: left;
+        justify-content: start;
+        gap: 13px;
+        font-size: 14px;
+        padding: 11px 12px;
+      }
+      aside small {
+        margin: 24px 12px 8px;
+      }
+      aside span {
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        color: #dec797;
+      }
+      aside a:hover {
+        background: #ffffff20;
+      }
+      aside p {
+        font-size: 13px;
+        line-height: 1.65;
+        padding: 10px;
+      }
+      #credits {
+        font-size: 11px;
+        opacity: 0.82;
+      }
+      #credits a {
+        display: inline;
+        font: inherit;
+        padding: 0;
+        text-decoration: underline;
+      }
+      #tip {
+        z-index: 3;
+        padding: 9px 14px;
+        pointer-events: none;
+        border-radius: 8px;
+        max-width: 290px;
+        font-size: 14px;
+      }
+      #loading {
+        inset: 0;
+        z-index: 7;
+        background: #17291f;
+        display: grid;
+        align-content: center;
+        justify-content: center;
+        text-align: center;
+        padding: 25px;
+        font: 25px Georgia;
+      }
+      #loading a {
+        font: 15px system-ui;
+        text-decoration: underline;
+        margin-top: 25px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 810px) {
+        header {
+          top: 15px;
+          align-items: flex-start;
+        }
+        .brand {
+          max-width: 195px;
+        }
+        .brand svg {
+          width: 32px;
+        }
+        header nav button span,
+        .tools .wide,
+        .mode span {
+          display: none;
+        }
+        #menu,
+        #home {
+          padding: 13px;
+        }
+        .glass button {
+          padding: 10px;
+        }
+        footer {
+          flex-direction: column;
+          align-items: start;
+          bottom: 18px;
+        }
+        footer nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        #play {
+          padding: 13px 16px;
+          white-space: nowrap;
+        }
+        .mode button {
+          flex: 1;
+        }
+        footer nav {
+          gap: 6px;
+        }
+        footer .mode {
+          width: auto;
+          flex: 1;
+        }
+        h1 {
+          max-width: 88vw;
+        }
+        #hint {
+          font-size: 12px;
+        }
+        #tip {
+          display: none;
+        }
+        body:after {
+          background: linear-gradient(
+            #0c1c18b0,
+            transparent 24%,
+            transparent 58%,
+            #0b1715da
+          );
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="scene"
+      aria-label="Interactive 3D view of the Library of the Anointing"
+    ></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 48 44">
+          <path
+            d="M2 39h44M5 35V15h7v20m3 0V8h7v27m4 0V8h7v27m3 0V15h7v20M5 15V9m7 6V9m3-1V2m7 6V2m4 6V2m7 6V2m3 13V9m7 6V9M5 23h7m3-7h7m4 0h7m3 7h7"
+          /></svg
+        >Library of the Anointing
+      </div>
+      <nav>
+        <button
+          id="home"
+          title="Return to aerial overview"
+          aria-label="Overview"
+          class="glass"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="m2 9 10-6 10 6-10 6zM2 14l10 6 10-6" /></svg
+          ><span>Overview</span>
+        </button>
+        <button
+          id="menu"
+          class="solid"
+          aria-label="Destinations"
+          aria-expanded="false"
+        >
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg
+          ><span>Destinations</span>
+        </button>
+      </nav>
+    </header>
+    <div class="tools glass">
+      <button id="plus" aria-label="Move closer" title="Move closer">
+        <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></svg>
+      </button>
+      <button id="minus" aria-label="Move back" title="Move back">
+        <svg viewBox="0 0 24 24"><path d="M4 12h16" /></svg>
+      </button>
+      <button
+        id="help"
+        aria-label="Controls and credits"
+        title="Controls and credits"
+      >
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 3h.01" />
+        </svg>
+      </button>
+    </div>
+    <footer>
+      <div>
+        <small id="eyebrow">Aerial view</small>
+        <h1 id="name">Campus overview</h1>
+        <p id="hint">
+          Drag to orbit · Scroll to zoom · Click a building to visit
+        </p>
+      </div>
+      <nav>
+        <nav class="glass mode">
+          <button
+            id="orbit"
+            title="Orbit the point in the middle of this view"
+            aria-label="Orbit"
+            class="on"
+          >
+            <svg viewBox="0 0 24 24">
+              <ellipse
+                cx="12"
+                cy="12"
+                rx="10"
+                ry="5"
+                transform="rotate(-30 12 12)"
+              />
+              <circle cx="12" cy="12" r="2" /></svg
+            ><span>Orbit</span>
+          </button>
+          <button id="fly" title="Free flight" aria-label="Fly">
+            <svg viewBox="0 0 24 24">
+              <path d="m3 10 18-7-7 18-3-8zM11 13 21 3" /></svg
+            ><span>Fly</span>
+          </button>
+          <button id="walk" title="Walk at eye level" aria-label="Walk">
+            <svg viewBox="0 0 24 24">
+              <circle cx="14" cy="4" r="2" />
+              <path
+                d="m5 13 3-4 5-1-2 6 4 2 1 5m-5-7-2 4-4 3m8-13 3 4 4 1"
+              /></svg
+            ><span>Walk</span>
+          </button>
+        </nav>
+        <button id="play" class="solid">
+          <svg viewBox="0 0 24 24">
+            <path d="M6 4v16l14-8z" fill="currentColor" /></svg
+          ><span>Start tour</span>
+        </button>
+      </nav>
+    </footer>
+    <aside id="panel" hidden>
+      <div class="side">
+        <h2 id="heading">Destinations</h2>
+        <button id="close" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg>
+        </button>
+      </div>
+      <div id="places"></div>
+      <div id="instructions" hidden>
+        <small>Explore</small>
+        <p>
+          Orbit turns around the centre of your view. Drag to rotate, right-drag
+          or Shift-drag to pan, and scroll or pinch to zoom. Click a building to
+          approach its entrance.
+        </p>
+        <p>
+          In Fly, drag up to go forward, down to reverse and sideways to turn.
+          Right-drag or Shift-drag to look around. E raises you and Q lowers
+          you.
+        </p>
+        <p>
+          In Walk, drag to look around. Use stairs to change floors. From a
+          rooftop or the overview, Walk takes you to the courtyard. In either
+          mode, use WASD, the arrow keys, scroll, or hold + or − to move. Hold
+          Shift with the movement keys to travel faster.
+        </p>
+        <p>
+          Press Space to start or pause the tour. Drag to take control. Press H
+          to return to the aerial view. Press P to hide or show the controls for
+          a presentation. Escape brings them back.
+        </p>
+        <small>About this model</small>
+        <p>
+          Design study in metres. The tower heights, older campus, stair
+          dimensions, landscaping and floor assignments for rooms 6–8 are
+          estimates. The plaster and walnut finishes use AI-generated textures
+          based on the design references. Doorway views stop outside the
+          exhibits.
+        </p>
+        <p id="credits">
+          Surroundings ©
+          <a href="https://www.openstreetmap.org/copyright"
+            >OpenStreetMap contributors</a
+          >. Elevation from NASA SRTM. Canopy estimated using Esri World
+          Imagery. Sky, foliage and scanned materials from
+          <a href="https://polyhaven.com/">Poly Haven</a>.
+        </p>
+      </div>
+      <small>Review</small
+      ><a href="Campus flythrough.mp4" target="_blank">Watch the flythrough ↗</a
+      ><a href="AI finish study.png" target="_blank">AI finish study ↗</a
+      ><a href="stills.html" target="_blank">Original layout studies ↗</a
+      ><a href="Numbered site plan.png" target="_blank">Numbered site plan ↗</a
+      ><a href="daylight2.jpg" target="_blank">Blender daylight render ↗</a>
+    </aside>
+    <div id="tip" hidden></div>
+    <div id="loading">
+      <small>Library of the Anointing</small>
+      <div id="message">Preparing the 3D campus…</div>
+      <a href="stills.html" hidden>Open layout images</a>
+    </div>
+    <script src="world.js"></script>
+    <script src="gl.js"></script>
+    <script src="tour.js"></script>
+  </body>
+</html>

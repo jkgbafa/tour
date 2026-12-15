@@ -1,0 +1,906 @@
+"use strict";
+const $ = (id) => document.getElementById(id),
+  canvas = $("scene");
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x)),
+  add = (a, b) => a.map((x, i) => x + b[i]),
+  sub = (a, b) => a.map((x, i) => x - b[i]),
+  mul = (a, t) => a.map((x) => x * t);
+const mix = (a, b, t) => add(a, mul(sub(b, a), t)),
+  dist = (a, b) => Math.hypot(...sub(a, b)),
+  ease = (t) => t * t * (3 - 2 * t);
+const angleDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const center = [24, 2, 3],
+  halfFov = () => Math.max(0.46, (0.43 * innerHeight) / innerWidth);
+function look(pos, target) {
+  const [x, y, z] = sub(target, pos);
+  return { pos, yaw: Math.atan2(x, y), pitch: Math.atan2(z, Math.hypot(x, y)) };
+}
+function basis({ pos, yaw, pitch }) {
+  const sx = Math.sin(yaw),
+    cx = Math.cos(yaw),
+    sp = Math.sin(pitch),
+    cp = Math.cos(pitch);
+  return {
+    pos,
+    forward: [sx * cp, cx * cp, sp],
+    right: [cx, -sx, 0],
+    up: [-sx * sp, -cx * sp, cp],
+    angle: halfFov(),
+  };
+}
+function home() {
+  const d = clamp((1.56 * innerHeight) / innerWidth, 1, 1.25);
+  return look(add(center, mul([63, -82, 72], d)), center);
+}
+const entrances = world.doors.map(([x, y, z, side], idx) => {
+  const length = idx >= 5 && idx <= 7 ? 4.15 : idx === 8 ? 4.25 : 5.3;
+  return look(
+    [
+      x + (side === "E" ? length : side === "W" ? -length : 0),
+      y + (side === "N" ? length : 0),
+      z + 1.78,
+    ],
+    [x, y, z + 1.55],
+  );
+});
+const stops = {};
+function stop(id, name, view, group) {
+  stops[id] = { id, name, view, group };
+}
+world.titles.forEach((name, i) => {
+  const x = i >= 12 ? (world.old[i - 12][0] + world.old[i - 12][2]) / 2 : 0;
+  stop(
+    i + 1,
+    name,
+    i < 12 ? entrances[i] : look([x, -39.7, 2.15], [x, -33, 2.7]),
+    i >= 12
+      ? "Existing campus"
+      : "Room " +
+          String(i + 1).padStart(2, "0") +
+          ([" · Upper level", " · Middle level", " · Ground level"][i - 5] ||
+            ""),
+  );
+});
+for (let i = 16; i < 20; i++) {
+  const x = world.towers[i - 16][0] + 2.2;
+  stop(i, "Tower " + (i - 15), look([x, 60, 4], [x, 46, 11]), "Entrance");
+}
+stop(
+  20,
+  "Upper landing",
+  look([18, -0.53, 10.18], [21, 26, 6.5]),
+  "Stair hall",
+);
+stop(21, "Tower gate", look([26.9, 56, 2.3], [24, 32, 3.35]), "Entrance");
+stop(
+  22,
+  "Open courtyard",
+  look([19.4, 7.3, 1.72], [24, 35, 4.75]),
+  "Steps to the Anointing",
+);
+stop(
+  23,
+  "Stair hall",
+  look([18, 14, 1.72], [18, 0, 4.15]),
+  "Steps to the Anointing",
+);
+stop(
+  24,
+  "Side passage",
+  look([39, 7.45, 1.7], [15, 7.4, 2]),
+  "Steps to the Anointing",
+);
+stop(
+  25,
+  "Courtyard from above",
+  look([52, 67, 47], [21, 21, 2]),
+  "Aerial view",
+);
+stop(26, "Forecourt", look([14.5, -50, 5], [24, -29, 3]), "Existing campus");
+stop(
+  27,
+  "Gate approach",
+  look([26.9, 35, 1.7], [19, 1, 3]),
+  "Steps to the Anointing",
+);
+stop(28, "Campus overview", home(), "Aerial view");
+let camera = home(),
+  pivot = center.slice(),
+  radius = dist(camera.pos, pivot),
+  mode = "orbit",
+  gpu,
+  dirty = true,
+  flight = null,
+  touring = false,
+  paused = false,
+  lastStop = 28;
+let keys = new Set(),
+  hold = 0,
+  wheel = 0,
+  mouse = null,
+  dragged = false,
+  hover = null,
+  lastPick = 0,
+  points = new Map(),
+  pinch = 0;
+const boxes = [];
+function obstacle(rect, z0, z1) {
+  boxes.push([
+    rect[0] - 0.26,
+    rect[1] - 0.26,
+    z0,
+    rect[2] + 0.26,
+    rect[3] + 0.26,
+    z1,
+  ]);
+}
+for (const [id, [r]] of Object.entries(world.rooms))
+  obstacle(r, -5, id == 1 ? 8.1 : 7.12);
+for (const r of world.old) obstacle(r, -5, 11);
+for (const r of world.towers) obstacle(r, -5, 22.65);
+obstacle([-1, -10, 15, 0], -5, 15.2);
+obstacle([15, -10, 21, 0], 11.9, 15.2);
+obstacle([15, -10, 21, -9.85], -5, 12);
+obstacle([20.78, -10, 21, 0], -5, 12);
+for (const x of [20.15, 25, 29.85])
+  obstacle([x - 0.16, 39.85, x + 0.16, 40.23], -3, 3.72);
+obstacle([20, 39.85, 30, 45], 3.21, 6.62);
+for (const z of [4.2, 8.4]) obstacle([15, -3.25, 21, 0], z - 0.6, z + 0.66);
+const inside = (p, r) => p.every((v, i) => v > r[i] && v < r[i + 3]);
+function clear(a, b) {
+  // Segment vs expanded building footprints, with vertical clearance under the gate.
+  for (const r of boxes) {
+    let lo = 0,
+      hi = 1;
+    for (let i = 0; i < 3; i++) {
+      const delta = b[i] - a[i];
+      if (Math.abs(delta) < 1e-7) {
+        if (a[i] < r[i] || a[i] > r[i + 3]) {
+          hi = -1;
+          break;
+        }
+      } else {
+        const u = (r[i] - a[i]) / delta,
+          v = (r[i + 3] - a[i]) / delta;
+        lo = Math.max(lo, Math.min(u, v));
+        hi = Math.min(hi, Math.max(u, v));
+      }
+      if (lo > hi) break;
+    }
+    if (lo <= hi) return false;
+  }
+  return true;
+}
+const eyeHeight = 1.7;
+const levelForward = () => [Math.sin(camera.yaw), Math.cos(camera.yaw), 0];
+function floorAt([x, y, z]) {
+  if (x > 15 && x < 21 && y < 0 && y > -10) {
+    // Choose the nearest copy of this ramp, including on the way down.
+    let rise = 0;
+    if (y <= -7.15) rise = 2.1;
+    else if (y < -3.25) {
+      const t = (-y - 3.25) / 3.9;
+      rise = (x > 18 ? t : 2 - t) * 2.1;
+    }
+    const bottom = 0.18 + rise;
+    return (
+      bottom +
+      4.2 *
+        clamp(Math.round((z - eyeHeight - bottom) / 4.2), 0, y >= -3.25 ? 2 : 1)
+    );
+  }
+  if (y < -41 && x >= 10 && x <= 19) return clamp((y + 41) * 0.291, -3.2, 0);
+  if (x > 42 && y > -10 && (y < 5 || (x <= 60 && y < 10)))
+    return clamp((42 - x) * 0.4, -0.46, 0) + clamp((60 - x) * 0.435, -2.74, 0);
+  for (const rect of world.old) {
+    const [left, front, right, back] = rect;
+    if (x >= left && x <= right && y >= front - 1.48 && y < front)
+      return 0.64 * (1 - (front - y) / 1.48);
+    if (
+      rect === world.old[2] &&
+      x > right &&
+      x < right + 1.48 &&
+      y >= front - 1.48 &&
+      y <= back
+    )
+      return 0.64 * (1 - Math.max(x - right, front - y) / 1.48);
+  }
+  if (x >= -5 && x <= 60 && y >= -41 && y <= 66) return 0;
+  return -3.2;
+}
+function guard([x, y, z]) {
+  // Match the terrace rail and the two open approaches in build.py.
+  if (
+    x >= -5.3 &&
+    x <= 60.3 &&
+    Math.abs(y + 40.95) < 0.38 &&
+    (x < 10.32 || x > 18.68)
+  )
+    return true;
+  if (
+    y < -40.65 &&
+    y > -52.3 &&
+    Math.min(Math.abs(x - 10), Math.abs(x - 19)) < 0.32
+  )
+    return true;
+  if (
+    x > 59.7 &&
+    x < 66.59 &&
+    Math.min(Math.abs(y + 10), Math.abs(y - 5)) < 0.32
+  )
+    return true;
+  if (x > 15 && x < 21 && y < 0 && y > -10) {
+    if (z > 4 && y > -0.47) return true;
+    if (y < -3.02 && y > -7.38 && Math.abs(x - 18) < 0.4) return true;
+  }
+  return false;
+}
+function blocked(p) {
+  return (
+    Math.abs(p[0] - center[0]) > 230 ||
+    Math.abs(p[1] - center[1]) > 230 ||
+    p[2] > 175 ||
+    boxes.some((r) => inside(p, r))
+  );
+}
+function moveBy(v) {
+  // Resolve one axis at a time so a diagonal move slides along the wall.
+  const count = Math.ceil(Math.hypot(...v) / 0.16);
+  for (let k = 0; k < count; k++)
+    for (const axis of [2, 0, 1]) {
+      if (!v[axis] || (axis === 2 && mode === "walk")) continue;
+      const p = camera.pos.slice();
+      p[axis] += v[axis] / count;
+      const floor = floorAt(p);
+      if (mode === "walk") {
+        if (guard(p) || Math.abs(floor - floorAt(camera.pos)) > 0.3) continue;
+        p[2] = floor + eyeHeight;
+      } else if (axis === 2) p[2] = clamp(p[2], floor + 0.8, 175);
+      else if (p[2] < floor + 0.8) continue;
+      if (blocked(p)) continue;
+      camera.pos = p;
+      dirty = true;
+    }
+}
+function resetMotion() {
+  keys.clear();
+  hold = wheel = 0;
+  velocity = [0, 0, 0];
+}
+let velocity = [0, 0, 0];
+function modeTo(m) {
+  mode = m;
+  for (const id of ["walk", "fly", "orbit"]) {
+    $(id).classList.toggle("on", id === m);
+    $(id).setAttribute("aria-pressed", String(id === m));
+  }
+  $("hint").textContent =
+    m === "orbit"
+      ? "Drag to orbit · Scroll to zoom · Click a building to visit"
+      : m === "fly"
+        ? "Drag up to advance · Right-drag to look · E / Q for height"
+        : "Drag to look · Arrow keys or WASD to walk";
+  if (matchMedia("(pointer:coarse)").matches)
+    $("hint").textContent =
+      m === "orbit"
+        ? "Drag to orbit · Pinch to zoom · Tap a building"
+        : m === "fly"
+          ? "Drag up to advance · Drag sideways to turn · Pinch to move"
+          : "Drag to look · Hold + or − to move";
+}
+function orbit(yaw, pitch, distance, target = pivot) {
+  // Test the swept path as well as the endpoint, even for a large trackpad gesture.
+  const pos = sub(target, mul(basis({ yaw, pitch }).forward, distance));
+  if (blocked(pos) || !clear(camera.pos, pos)) return;
+  const n = Math.ceil(dist(camera.pos, pos) / 0.2);
+  for (let i = 1; i <= n; i++) {
+    const point = mix(camera.pos, pos, i / n);
+    if (point[2] < floorAt(point) + 0.8) return;
+  }
+  camera = { pos, yaw, pitch };
+  pivot = target;
+  radius = distance;
+  dirty = true;
+}
+function switchMode(next) {
+  resetMotion();
+  panel();
+  hideTip();
+  cancel();
+  if (mode === next) return;
+  if (next === "orbit") {
+    const view = basis(camera);
+    radius = clamp(gpu.focusDistance(view) || 12, 0.45, 215);
+    pivot = add(camera.pos, mul(view.forward, radius));
+  }
+  if (next === "walk") {
+    const [x, y, z] = camera.pos;
+    const feet = [x, y, floorAt(camera.pos) + eyeHeight];
+    // Aerial views above roofs or outside the site need a safe landing.
+    if (
+      blocked(feet) ||
+      guard(feet) ||
+      !clear(camera.pos, feet) ||
+      (z > 15 && (x < -5 || x > 60 || y < -41 || y > 66))
+    ) {
+      visit(22);
+      return;
+    }
+    flight = leg({
+      pos: feet,
+      yaw: camera.yaw,
+      pitch: clamp(camera.pitch, -0.25, 0.5),
+    });
+    if (flight) {
+      flight.landing = true;
+      flight.duration = clamp(Math.abs(feet[2] - z) * 0.06, 0.24, 1.4);
+      return;
+    }
+  }
+  modeTo(next);
+}
+function label(s) {
+  $("name").textContent = s.name;
+  $("eyebrow").textContent = s.group;
+  lastStop = s.id;
+}
+function playLabel() {
+  $("play").querySelector("span").textContent = touring
+    ? paused
+      ? "Resume tour"
+      : "Pause tour"
+    : "Start tour";
+  $("play")
+    .querySelector("path")
+    .setAttribute(
+      "d",
+      touring && !paused ? "M5 4h5v16H5zM14 4h5v16h-5z" : "M6 4v16l14-8z",
+    );
+}
+function cancel() {
+  if (flight || touring) {
+    flight = null;
+    touring = false;
+    paused = false;
+    playLabel();
+    modeTo("fly");
+    $("name").textContent = "Free flight";
+    $("eyebrow").textContent = "Explore";
+  }
+}
+function panel(open = false, help = false) {
+  $("panel").hidden = !open;
+  $("menu").setAttribute("aria-expanded", String(open && !help));
+  $("heading").textContent = help ? "How to explore" : "Destinations";
+  $("places").hidden = help;
+  $("instructions").hidden = !help;
+  $("panel").scrollTop = 0;
+}
+// Keep approaches to the forecourt over the central steps, clear of the large trees.
+obstacle([18.8, -54, 54, -42], -5, 10);
+const via = [
+  [26.9, 52, 2],
+  [26.9, 38, 1.8],
+  [24, 32, 1.8],
+  [21, 22, 1.8],
+  [18, 12, 1.8],
+  [18, 3, 1.8],
+  [18, 0.95, 1.8],
+  [18, 7.45, 1.75],
+  [38, 7.45, 1.8],
+  [38, -7.8, 1.8],
+  [34, -8.7, 1.8],
+  [34, -37, 1.8],
+  [18, -37, 1.8],
+  [14, -39, 2],
+  [26.9, 47, 10],
+  [26.9, 37, 11],
+  [20, 17, 12],
+  [18, 2, 11],
+  [18, 1, 6],
+  [18, 1, 10.18],
+  [18, 1, 1.83],
+  [27, 56, 26],
+  [20, 10, 28],
+  [22, -38, 25],
+];
+// Route shorter hops through open passages. A vertical hop outside the stair portal
+// is available for direct jumps. The guided route below follows each flight.
+function route(a, b) {
+  if (clear(a, b)) return [a, b];
+  const nodes = [a, b, ...via],
+    cost = nodes.map(() => Infinity),
+    prev = [],
+    done = new Set();
+  cost[0] = 0;
+  while (true) {
+    let i = -1;
+    for (let j = 0; j < nodes.length; j++)
+      if (!done.has(j) && (i < 0 || cost[j] < cost[i])) i = j;
+    if (i < 0 || !isFinite(cost[i])) return null;
+    if (i === 1) break;
+    done.add(i);
+    for (let j = 1; j < nodes.length; j++)
+      if (!done.has(j)) {
+        const w = cost[i] + dist(nodes[i], nodes[j]);
+        if (w < cost[j] && clear(nodes[i], nodes[j])) {
+          prev[j] = i;
+          cost[j] = w;
+        }
+      }
+  }
+  const path = [b];
+  for (let i = 1; i; i = prev[i]) path.unshift(nodes[prev[i]]);
+  return path;
+}
+function leg(view, slow = false, path = null) {
+  const start = camera,
+    end = view;
+  path = path || route(start.pos, end.pos);
+  if (!path) {
+    camera = { ...end, pos: end.pos.slice() };
+    dirty = true;
+    return null;
+  }
+  const lengths = [0];
+  for (let i = 1; i < path.length; i++)
+    lengths.push(lengths[i - 1] + dist(path[i - 1], path[i]));
+  const length = lengths.at(-1);
+  return {
+    start,
+    end,
+    path,
+    lengths,
+    length,
+    time: 0,
+    duration: slow
+      ? clamp(1.15 + length * 0.19, 2.2, 7.8)
+      : clamp(0.74 + length * 0.021, 0.9, 3.25),
+  };
+}
+function moveLeg(f, dt) {
+  f.time += dt;
+  const t = clamp(f.time / f.duration, 0, 1),
+    u = ease(t),
+    d = u * f.length;
+  let j = 1;
+  while (j < f.path.length - 1 && f.lengths[j] < d) j++;
+  const pos = mix(
+    f.path[j - 1],
+    f.path[j],
+    (d - f.lengths[j - 1]) / Math.max(1e-6, f.lengths[j] - f.lengths[j - 1]),
+  );
+  const a = f.start,
+    b = f.end;
+  camera = {
+    pos,
+    yaw: a.yaw + angleDiff(a.yaw, b.yaw) * u,
+    pitch: a.pitch + (b.pitch - a.pitch) * u,
+  };
+  if (touring && f.sweep) {
+    // Keep the court framed while the camera circles over the existing wing.
+    const base = look(pos, mix(center, [23, 26, 6], u));
+    camera.yaw = base.yaw;
+    camera.pitch = base.pitch;
+  }
+  dirty = true;
+  if (t >= 1) {
+    camera = { ...b, pos: b.pos.slice() };
+    return true;
+  }
+  return false;
+}
+function visit(i) {
+  cancel();
+  panel();
+  hideTip();
+  resetMotion();
+  modeTo("fly");
+  const s = stops[i];
+  if (!s) return;
+  if (i === 28) s.view = home();
+  label(s);
+  flight = leg(s.view);
+  if (flight) flight.dest = i;
+  else arrive(i);
+}
+function arrive(i) {
+  if (i === 28) {
+    pivot = center.slice();
+    radius = dist(camera.pos, pivot);
+    modeTo("orbit");
+  } else if (i < 16 || [20, 21, 22, 23, 24, 27].includes(i)) modeTo("walk");
+  else modeTo("fly");
+}
+function spot(name, pos, target) {
+  return { id: 0, name, group: "Guided tour", view: look(pos, target) };
+}
+const tour = [
+  28,
+  spot("Above the towers", [49, 75, 36], [23, 26, 6]),
+  21,
+  27,
+  12,
+  1,
+  11,
+  2,
+  3,
+  4,
+  10,
+  5,
+  9,
+  23,
+  8,
+];
+for (let k = 0; k < 2; k++) {
+  const z = 1.86 + k * 4.2;
+  tour.push(
+    spot("Stair hall", [19.45, -2.9, z], [19.45, -7.6, z + 1.45]),
+    spot("Half landing", [19.45, -8.25, z + 2.1], [16.5, -8.3, z + 2.2]),
+    spot("Return flight", [16.55, -8.25, z + 2.1], [16.55, -2.9, z + 3.6]),
+    spot("Landing", [16.55, -2.7, z + 4.2], [16, -1.5, z + 4]),
+    7 - k,
+  );
+}
+tour.push(
+  20,
+  spot("Above the courtyard", [18, 13, 12], [21, 38, 5]),
+  25,
+  24,
+  15,
+  14,
+  13,
+  26,
+  28,
+);
+let tourIndex = 0,
+  delay = 0;
+function nextLeg() {
+  if (tourIndex >= tour.length) {
+    touring = false;
+    playLabel();
+    arrive(28);
+    return;
+  }
+  const item = tour[tourIndex++],
+    s = typeof item === "number" ? stops[item] : item;
+  if (s.id === 28) s.view = home();
+  label(s);
+  $("eyebrow").textContent =
+    "Tour  /  " + String(tourIndex).padStart(2, "0") + " of " + tour.length;
+  flight = leg(s.view, true);
+  if (flight && s.name === "Above the towers") {
+    const a = flight.start.pos,
+      b = s.view.pos;
+    const curve = Array.from({ length: 41 }, (_, i) => {
+      let t = i / 40;
+      return mix(mix(a, [133, 14, 57], t), mix([133, 14, 57], b, t), t);
+    });
+    flight = leg(s.view, true, curve);
+    flight.sweep = true;
+  }
+}
+function play() {
+  panel();
+  hideTip();
+  resetMotion();
+  if (touring) paused = !paused;
+  else {
+    tourIndex = dist(camera.pos, home().pos) < 1 ? 1 : 0;
+    touring = true;
+    paused = false;
+    modeTo("fly");
+    delay = 0;
+    nextLeg();
+  }
+  playLabel();
+}
+for (const [name, list] of [
+  ["Campus", [28, 21, 22, 23, 20, 24, 25, 26]],
+  ["Steps to the Anointing", Array.from({ length: 12 }, (_, i) => i + 1)],
+  ["Existing buildings", [13, 14, 15]],
+  ["Towers", [16, 17, 18, 19]],
+]) {
+  const title = document.createElement("small");
+  title.textContent = name;
+  $("places").append(title);
+  for (const id of list) {
+    const b = document.createElement("button"),
+      span = document.createElement("span");
+    b.dataset.id = id;
+    span.textContent =
+      id < 13 ? String(id).padStart(2, "0") : id < 16 ? "E" + (id - 12) : "↗";
+    b.append(span, document.createTextNode(stops[id].name));
+    b.onclick = () => visit(id);
+    $("places").append(b);
+  }
+}
+$("home").onclick = () => visit(28);
+for (const id of ["walk", "fly", "orbit"]) $(id).onclick = () => switchMode(id);
+$("play").onclick = play;
+$("menu").onclick = () => panel(true);
+$("help").onclick = () => panel(true, true);
+$("close").onclick = () => panel();
+function hideTip() {
+  $("tip").hidden = true;
+  hover = null;
+}
+function selectPoint(x, y) {
+  if (!gpu) return;
+  const id = gpu.pick(x, y);
+  if (stops[id]) visit(id);
+}
+function zoom(amount) {
+  if (mode === "orbit") {
+    orbit(
+      camera.yaw,
+      camera.pitch,
+      clamp(radius * Math.exp(amount), 0.45, 215),
+    );
+  } else
+    moveBy(
+      mul(
+        levelForward(),
+        -amount * (mode === "walk" ? 5 : clamp(camera.pos[2] * 0.55, 8, 36)),
+      ),
+    );
+}
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.onpointerdown = (e) => {
+  if (!$("panel").hidden) {
+    panel();
+    return;
+  }
+  hideTip();
+  wheel = 0;
+  canvas.setPointerCapture(e.pointerId);
+  points.set(e.pointerId, [e.clientX, e.clientY]);
+  if (points.size > 1) {
+    pinch = dist(...points.values());
+    dragged = true;
+    return;
+  }
+  mouse = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey };
+  dragged = false;
+};
+canvas.onpointermove = (e) => {
+  if (!points.has(e.pointerId)) {
+    if (e.pointerType === "mouse" && !flight && !touring)
+      hover = [e.clientX, e.clientY];
+    return;
+  }
+  points.set(e.pointerId, [e.clientX, e.clientY]);
+  if (points.size > 1) {
+    const d = dist(...points.values());
+    cancel();
+    zoom(Math.log(Math.max(1, pinch) / Math.max(1, d)));
+    pinch = d;
+    return;
+  }
+  if (!mouse) return;
+  const x = e.clientX - mouse.x,
+    y = e.clientY - mouse.y;
+  if (!dragged && Math.hypot(x, y) < 3) return;
+  cancel();
+  dragged = true;
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  if (mode === "orbit") {
+    if (mouse.pan) {
+      const { right, up } = basis(camera);
+      const offset = mul(
+        add(mul(right, -x), mul(up, y)),
+        (radius * 2 * halfFov()) / innerHeight,
+      );
+      orbit(camera.yaw, camera.pitch, radius, add(pivot, offset));
+    } else {
+      orbit(
+        camera.yaw - x * 0.005,
+        clamp(camera.pitch - y * 0.0045, -1.52, 1.35),
+        radius,
+      );
+    }
+  } else if (mode === "fly" && !mouse.pan) {
+    // Suppress a little cross-axis noise from a mostly straight trackpad drag.
+    if (Math.abs(x) > Math.abs(y) * 0.14) camera.yaw += x * 0.004;
+    if (Math.abs(y) > Math.abs(x) * 0.14)
+      moveBy(
+        mul(
+          levelForward(),
+          (-y * clamp(camera.pos[2] * 0.65, 12, 70)) / innerHeight,
+        ),
+      );
+    dirty = true;
+  } else {
+    camera.yaw += x * 0.004;
+    camera.pitch = clamp(camera.pitch - y * 0.0036, -1.31, 1.31);
+    dirty = true;
+  }
+};
+canvas.onpointerup = (e) => {
+  points.delete(e.pointerId);
+  if (mouse && !mouse.pan && !dragged && e.button === 0)
+    selectPoint(e.clientX, e.clientY);
+  mouse = null;
+};
+canvas.onpointercancel = (e) => {
+  points.delete(e.pointerId);
+  mouse = null;
+};
+canvas.onpointerleave = hideTip;
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  cancel();
+  hideTip();
+  const delta =
+    e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  if (delta * wheel < 0) wheel = 0;
+  wheel = clamp(wheel + delta * 0.0015, -0.42, 0.42);
+};
+for (const [n, a] of [
+  ["plus", -1],
+  ["minus", 1],
+]) {
+  const b = $(n);
+  b.onpointerdown = (e) => {
+    cancel();
+    b.setPointerCapture(e.pointerId);
+    hold = a;
+    zoom(a * 0.085);
+  };
+  b.onlostpointercapture = b.onpointerup = b.onpointercancel = () => (hold = 0);
+  b.onclick = (e) => {
+    if (!e.detail) {
+      cancel();
+      zoom(a * 0.19);
+    }
+  };
+}
+window.onkeydown = (e) => {
+  if (e.metaKey || e.altKey || e.ctrlKey) return;
+  if (e.code === "Escape") {
+    if (document.body.classList.contains("presenting")) {
+      document.body.classList.remove("presenting");
+      return;
+    }
+    panel();
+    cancel();
+    return;
+  }
+  if (e.code === "KeyP" && !e.repeat) {
+    panel();
+    hideTip();
+    document.body.classList.toggle("presenting");
+    return;
+  }
+  if (e.code === "KeyH") {
+    visit(28);
+    return;
+  }
+  if (
+    e.code === "Space" &&
+    (touring || document.activeElement.tagName !== "BUTTON")
+  ) {
+    e.preventDefault();
+    if (!e.repeat) play();
+    return;
+  }
+  if (
+    !/^(Arrow(Up|Down|Right|Left)|Key[WASDEQ]|Shift(Left|Right))$/.test(e.code)
+  )
+    return;
+  e.preventDefault();
+  cancel();
+  hideTip();
+  if (
+    mode === "orbit" &&
+    !e.code.startsWith("Shift") &&
+    !/^Arrow(Up|Down)$/.test(e.code)
+  )
+    modeTo("fly");
+  keys.add(e.code);
+};
+window.onkeyup = (e) => keys.delete(e.code);
+window.onblur = () => {
+  resetMotion();
+  mouse = null;
+  points.clear();
+};
+window.onresize = () => {
+  dirty = true;
+};
+let before = 0;
+function frame(time) {
+  const dt = Math.min((time - before) / 1000, 0.095);
+  before = time;
+  const down = (a, b) => Number(keys.has(a) || keys.has(b));
+  if (flight && !paused && moveLeg(flight, dt)) {
+    const { dest, landing } = flight;
+    flight = null;
+    if (landing) modeTo("walk");
+    else if (!touring) arrive(dest);
+    else delay = tour[tourIndex - 1]?.id === 0 ? 0.12 : 1.02;
+  }
+  if (touring && !paused && !flight && (delay -= dt) <= 0) nextLeg();
+  if (hold) zoom(hold * dt * 1.08);
+  if (Math.abs(wheel) > 0.0005) {
+    const d = wheel * (1 - Math.exp(-dt * 16));
+    wheel -= d;
+    zoom(d);
+  }
+  if (!flight && !touring && mode === "walk") {
+    // Settle authored views to walking height before the first step.
+    const z = floorAt(camera.pos) + eyeHeight,
+      dz = z - camera.pos[2];
+    if (Math.abs(dz) > 0.001) {
+      camera.pos[2] += dz * (1 - Math.exp(-dt * 10));
+      dirty = true;
+    }
+  }
+  if (mode === "orbit" && !flight) {
+    const direction = down("ArrowDown") - down("ArrowUp");
+    if (direction) zoom(direction * dt * 0.88);
+  } else if (
+    !flight &&
+    !touring &&
+    (keys.size || Math.hypot(...velocity) > 0.01)
+  ) {
+    const motion = add(
+      add(
+        mul(
+          levelForward(),
+          down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown"),
+        ),
+        mul(
+          basis(camera).right,
+          down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft"),
+        ),
+      ),
+      [0, 0, mode === "fly" ? down("KeyE") - down("KeyQ") : 0],
+    );
+    const speed =
+      (mode === "walk" ? 2.75 : clamp(camera.pos[2] * 0.52, 4.3, 32)) *
+      (down("ShiftLeft", "ShiftRight") ? 2.1 : 1);
+    const length = Math.hypot(...motion);
+    const target = mul(motion, speed / Math.max(1, length));
+    velocity = mix(velocity, target, 1 - Math.exp(-dt * (length ? 14 : 28)));
+    moveBy(mul(velocity, dt));
+  }
+  if (dirty) {
+    gpu.draw(basis(camera));
+    dirty = false;
+  }
+  if (hover && time - lastPick > 95 && !mouse) {
+    const [x, y] = hover,
+      id = gpu.pick(x, y);
+    lastPick = time;
+    hover = null;
+    const t = $("tip");
+    t.hidden = !stops[id];
+    canvas.style.cursor = stops[id] ? "pointer" : "grab";
+    if (stops[id]) {
+      t.textContent = (id <= 12 ? "Room " + id + " · " : "") + stops[id].name;
+      t.style.left = clamp(x + 15, 6, innerWidth - t.offsetWidth - 10) + "px";
+      t.style.top = Math.min(y + 17, innerHeight - t.offsetHeight - 10) + "px";
+    }
+  }
+  requestAnimationFrame(frame);
+}
+renderer(canvas)
+  .then((r) => {
+    gpu = r;
+    const start = Number(new URLSearchParams(location.search).get("visit"));
+    if (stops[start]) {
+      const s = stops[start];
+      camera = { ...s.view, pos: s.view.pos.slice() };
+      label(s);
+      arrive(start);
+    } else modeTo("orbit");
+    frame(performance.now());
+    $("loading").hidden = true;
+  })
+  .catch((e) => {
+    console.error(e);
+    $("message").textContent = e.message;
+    $("loading").querySelector("a").hidden = false;
+  });

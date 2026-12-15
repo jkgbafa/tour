@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library of the Anointing · Layout review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;height:100vh;height:100dvh;grid-template-rows:auto minmax(0,1fr) auto;background:#faf8f1;color:#233e36;font:15px 'Avenir Next',sans-serif}
+header,footer,nav{display:flex;align-items:center;gap:20px}header,footer{padding:16px 3vw;justify-content:space-between}header{border-bottom:1px solid #cecabb}footer{border-top:1px solid #cecabb;min-height:86px}
+button,a,select{color:inherit;background:transparent;border:none;font:inherit;cursor:pointer;text-decoration:none;padding:8px 0}
+button:hover,a:hover,select:hover{color:#ad4829}h1,h2{margin:0;font:normal clamp(20px,2vw,32px) Georgia,serif;letter-spacing:-.025em}h2{font-size:clamp(18px,1.65vw,25px)}
+section{min-width:0}small{display:block;font-weight:600;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#a24325;margin-bottom:6px}
+main{display:flex;align-items:center;justify-content:center;overflow:hidden;background:#e7e5db}main a{display:block;width:100%;height:100%;padding:0;cursor:zoom-in}img{display:block;width:100%;height:100%;object-fit:contain}
+nav{white-space:nowrap}select{max-width:160px;border-bottom:1px solid #a8ad9e}footer button{border:1px solid #a8ad9e;width:42px;height:42px;padding:0;border-radius:50%;font-size:22px}footer button:hover{background:#233e36;color:white}#count{font-variant-numeric:tabular-nums}
+@media(max-width:730px){header{align-items:flex-start;flex-direction:column;gap:8px}header nav{width:100%;justify-content:space-between}footer nav{gap:6px}footer{gap:8px}footer button{width:34px;height:34px}#count{font-size:12px}select{max-width:130px}nav{gap:12px}body{font-size:14px}}
+</style></head>
+<body>
+<header><section><small>Layout review &nbsp; / &nbsp; 01</small><h1>Library of the Anointing</h1></section>
+<nav><a href="#1">Overview</a><a href="#2">Site plan</a><select id="menu" aria-label="Jump to a view"><option value="">All views</option></select></nav></header>
+<main><a id="full" target="_blank" rel="noopener" title="Open full-size image"><img id="picture" alt=""></a></main>
+<footer><section aria-live="polite"><small id="group"></small><h2 id="caption"></h2></section>
+<nav><span id="count"></span><button id="back" aria-label="Previous view">↑</button><button id="next" aria-label="Next view">↓</button></nav></footer>
+<script>
+const views=['Campus aerial','Upper landing toward towers','Tower entrance','Chapel and stair hall','Reverse aerial','Existing buildings','Roof-off plan','Steps to the Anointing','Stair return','Side passage','Gate detail','Stair hall detail'];
+const rooms=['Battle for the Double Portion','Steps to the Anointing in Cornelius House','Soaking Videos','Soaking Tapes','Road to the Anointing','Steps to the Anointing in the Upper Room','The Kingly Anointing','He Anointed My Head with Oil','Catch the Anointing Chapel','Steps to the Anointing in the Wilderness','Steps to the Anointing Jordan','Honor Your Prophet'];
+const pad=n=>String(n).padStart(2,'0');
+const items=views.map((name,i)=>[name,'Site views/'+pad(i+1)+' - '+name+'.png','Architectural study']);
+items.splice(1,0,['Numbered site plan','Numbered site plan.png','Layout and dimensions']);
+items.push(['Blank frontages','Blank frontages.png','Doorway elevations']);
+rooms.forEach((name,i)=>items.push([name,'Doorway elevations/Room '+pad(i+1)+'.png','Room '+pad(i+1)+(i>=5&&i<=7?' · Provisional floor':'')]));
+const el=id=>document.getElementById(id);
+items.forEach(([name,path,group],i)=>el('menu').add(new Option(group.startsWith('Room')?group+' — '+name:name,i+1)));
+let pos=0;
+function show(){
+ const n=Number(location.hash.slice(1));
+ pos=Number.isInteger(n)&&n>0&&n<=items.length?n-1:0;
+ const [title,path,section]=items[pos];
+ el('full').href=path;el('picture').alt=title;el('picture').src=path;
+ el('group').textContent=section;el('caption').textContent=title;
+ el('count').textContent=pad(pos+1)+' / '+items.length;
+ el('menu').selectedIndex=0;
+}
+function move(d){location.hash=1+(pos+d+items.length)%items.length}
+el('menu').onchange=e=>{if(e.target.value)location.hash=e.target.value;e.target.blur();e.target.selectedIndex=0};
+el('back').onclick=()=>move(-1);el('next').onclick=()=>move(1);
+window.onkeydown=e=>{if(e.target.tagName==='SELECT'||e.metaKey||e.altKey||e.ctrlKey)return;
+const step={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(step){e.preventDefault();move(step)}};
+window.onhashchange=show;show();
+</script></body></html>
