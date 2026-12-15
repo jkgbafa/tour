@@ -465,7 +465,10 @@ function panel(open = false, help = false) {
 }
 // Keep approaches to the forecourt over the central steps, clear of the large trees.
 obstacle([18.8, -54, 54, -42], -5, 10);
+// Route around the low branch which overhangs the terrace rail.
+obstacle([30.85, -41, 31.85, -40.1], 0, 3.6);
 const via = [
+  [31.35, -39.45, 1.7],
   [26.9, 52, 2],
   [26.9, 38, 1.8],
   [24, 32, 1.8],
