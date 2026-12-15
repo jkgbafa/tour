@@ -91,7 +91,7 @@ function refresh(key){
   for(const s of list){
     const card=document.createElement("a");card.href="#"+s.code;
     card.innerHTML='<img loading="lazy"><div class="caption"><span></span><div><strong></strong><p></p></div></div>';
-    const img=card.firstChild;img.alt=s.name+" · "+s.title;img.src="photographs/thumb/"+s.code+".jpg";
+    const img=card.firstChild;img.alt=s.name+" · "+s.title;img.onerror=()=>{img.onerror=null;img.src=file(s)};img.src="photographs/thumb/"+s.code+".jpg?v=2";
     card.querySelector("span").textContent=s.code;
     card.querySelector("strong").textContent=s.name;
     card.querySelector("p").textContent=s.title;
