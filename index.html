@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <link rel="icon" href="data:," />
-    <title>Library of the Anointing · Explore in 3D</title>
+    <title>Eye of Anagkazo · Explore in 3D</title>
     <style>
       :root {
         font:
@@ -36,10 +36,25 @@
         touch-action: none;
         cursor: grab;
       }
+      #reticle {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 26px;
+        height: 26px;
+        pointer-events: none;
+        color: #fffdf5;
+        filter: drop-shadow(0 1px 2px #000b) drop-shadow(0 0 1px #0007);
+        z-index: 2;
+      }
+      body:has(#panel:not([hidden])) #reticle {
+        display: none;
+      }
       canvas:active {
         cursor: grabbing;
       }
-      body.presenting :is(header, footer, .tools, #tip),
+      body.presenting :is(header, footer, .tools, #tip, #reticle),
       body.presenting:after {
         display: none;
       }
@@ -381,15 +396,19 @@
   <body>
     <canvas
       id="scene"
-      aria-label="Interactive 3D view of the Library of the Anointing"
+      aria-label="Eye of Anagkazo interactive 3D tour"
     ></canvas>
+    <svg id="reticle" aria-hidden="true" hidden viewBox="0 0 26 26">
+      <path d="M2 13h5m12 0h5M13 2v5m0 12v5" stroke-linecap="round" />
+      <circle cx="13" cy="13" r="1.6" fill="currentColor" stroke="none" />
+    </svg>
     <header>
       <div class="brand">
         <svg viewBox="0 0 48 44">
           <path
             d="M2 39h44M5 35V15h7v20m3 0V8h7v27m4 0V8h7v27m3 0V15h7v20M5 15V9m7 6V9m3-1V2m7 6V2m4 6V2m7 6V2m3 13V9m7 6V9M5 23h7m3-7h7m4 0h7m3 7h7"
           /></svg
-        >Library of the Anointing
+        >Eye of Anagkazo
       </div>
       <nav>
         <button
@@ -417,7 +436,7 @@
       <button id="plus" aria-label="Move closer" title="Move closer">
         <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></svg>
       </button>
-      <button id="minus" aria-label="Move back" title="Move back">
+      <button id="minus" aria-label="Zoom out" title="Zoom out">
         <svg viewBox="0 0 24 24"><path d="M4 12h16" /></svg>
       </button>
       <button
@@ -435,7 +454,7 @@
       <div>
         <small id="eyebrow">Steps to the Anointing</small>
         <h1 id="name">Open courtyard</h1>
-        <p id="hint">Drag to look · Arrow keys or WASD to walk</p>
+        <p id="hint">↑ ↓ Walk · ← → Turn · Drag to look · F to visit</p>
       </div>
       <nav>
         <nav class="glass mode">
@@ -498,7 +517,7 @@
         <p>
           Orbit turns around the centre of your view. Drag to rotate, right-drag
           or Shift-drag to pan, and scroll or pinch to zoom. Click a building to
-          approach its entrance.
+          see its full frontage.
         </p>
         <p>
           In Fly, drag up to go forward, down to reverse and sideways to turn.
@@ -506,10 +525,15 @@
           you.
         </p>
         <p>
-          In Walk, drag to look around. Use stairs to change floors. From a
-          rooftop or the overview, Walk takes you to the courtyard. In either
-          mode, use WASD, the arrow keys, scroll, or hold + or − to move. Hold
-          Shift with the movement keys to travel faster.
+          In Walk or Fly, use ↑ and ↓ to move and ← and → to turn. Hold ↑ with
+          either turn key to steer. W and S move forward and back, A and D step
+          sideways. Hold Shift to move faster. In Walk, drag to look around.
+          Press F to visit the building in the crosshair, or V to hide the
+          crosshair.
+        </p>
+        <p>
+          Scroll back, pinch or hold − for a wider view. Reverse the gesture to
+          return. Walk at a rooftop or the overview takes you to the courtyard.
         </p>
         <p>
           Press Space to start or pause the tour. Drag to take control. Press H
@@ -518,11 +542,11 @@
         </p>
         <small>About this model</small>
         <p>
-          Design study in metres. The tower heights, older campus, stair
-          dimensions, landscaping and floor assignments for rooms 6–8 are
-          estimates. The plaster and walnut finishes use AI-generated textures
-          based on the design references. Doorway views stop outside the
-          exhibits.
+          Centre for Historical Research into World Evangelism and Global
+          Missions (CHRIWEGM). The tower heights, older campus, stair dimensions
+          and landscaping are estimates. The plaster and walnut finishes use
+          AI-generated textures based on the design references. Doorway views
+          stop outside the exhibits.
         </p>
         <p id="credits">
           Surroundings ©
@@ -542,12 +566,12 @@
     </aside>
     <div id="tip" hidden></div>
     <div id="loading">
-      <small>Library of the Anointing</small>
+      <small>Eye of Anagkazo</small>
       <div id="message">Preparing the 3D campus…</div>
       <a href="stills.html" hidden>Open layout images</a>
     </div>
     <script src="world.js?v=dc81a0c91f"></script>
     <script src="gl.js?v=24a477c443"></script>
-    <script src="tour.js?v=f62e0282d2"></script>
+    <script src="tour.js?v=82c25abd9a"></script>
   </body>
 </html>

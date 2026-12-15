@@ -62,7 +62,7 @@ function frontage(id) {
     : [7.35, 7.6, 6.65, 6.65, 5.5, 4.9, 4.9, 4.9, 4.52, 10.6, 7.65, 4.48][
         id - 1
       ];
-  const eye = landing ? 1.88 : 1.7;
+  const eye = id === 15 ? 4.25 : landing ? 1.88 : 1.7;
   const pos = [
     x + (side ? (face === "W" ? -distance : distance) : 0),
     y + (side ? 0 : face === "S" ? -distance : distance),
@@ -70,8 +70,10 @@ function frontage(id) {
   ];
   const top = Math.atan2(height + 0.23 - eye, distance - 0.15);
   const bottom = Math.atan2(-eye, distance - (existing ? 1.48 : 0.52));
-  const pitch = (top + bottom) / 2 - (id === 15 ? 0.058 : 0);
+  const pitch = id === 15 ? 0.035 : (top + bottom) / 2;
   const view = look(pos, [x, y, base + eye + distance * Math.tan(pitch)]);
+  // Keep the elevated architectural view until the visitor starts walking.
+  if (id === 15) view.lift = eye - 1.7;
   const depth = (distance - 0.15) * Math.cos(pitch) - eye * Math.sin(pitch);
   view.fit = [
     (width / 2 + 0.15) / depth,
@@ -104,13 +106,15 @@ world.titles.forEach((name, i) => {
       ? "Existing campus"
       : "Room " +
           String(i + 1).padStart(2, "0") +
-          ([" · Upper level", " · Middle level", " · Ground level"][i - 5] ||
-            ""),
+          ([" · Top floor", " · Middle level", " · Ground level"][i - 5] || ""),
   );
 });
 for (let i = 16; i < 20; i++) {
   const x = world.towers[i - 16][0] + 2.2;
-  stop(i, "Tower " + (i - 15), look([x, 60, 4], [x, 46, 11]), "Entrance");
+  const height = i === 16 || i === 19 ? 20.8 : 22.5;
+  const view = look([x, 59.5, height / 2], [x, 46, height / 2]);
+  view.fit = [0.22, height / (2 * (59.5 - world.towers[i - 16][3]))];
+  stop(i, "Tower " + (i - 15), view, "Entrance");
 }
 stop(
   20,
@@ -154,7 +158,7 @@ stop(28, "Campus overview", home(), "Aerial view");
 let camera = home(),
   pivot = center.slice(),
   radius = dist(camera.pos, pivot),
-  mode = "orbit",
+  mode = "walk",
   gpu,
   dirty = true,
   flight = null,
@@ -195,9 +199,9 @@ for (const x of [20.15, 25, 29.85])
 obstacle([20, 39.85, 30, 45], 3.21, 6.62);
 for (const z of [4.2, 8.4]) obstacle([15, -3.25, 21, 0], z - 0.6, z + 0.66);
 const inside = (p, r) => p.every((v, i) => v > r[i] && v < r[i + 3]);
-function clear(a, b) {
+function clear(a, b, obstacles = boxes) {
   // Segment vs expanded building footprints, with vertical clearance under the gate.
-  for (const r of boxes) {
+  for (const r of obstacles) {
     let lo = 0,
       hi = 1;
     for (let i = 0; i < 3; i++) {
@@ -340,22 +344,27 @@ function moveBy(v) {
       const floor = floorAt(p);
       if (mode === "walk") {
         if (guard(p) || Math.abs(floor - floorAt(camera.pos)) > 0.3) continue;
-        p[2] = floor + eyeHeight;
+        p[2] = floor + eyeHeight + (camera.lift || 0);
       } else if (axis === 2) p[2] = clamp(p[2], flightFloor(p), 175);
       else if (p[2] < flightFloor(p)) continue;
-      if (blocked(p)) continue;
+      if (blocked(p) || nearTree(p)) continue;
+      if (camera.lift) camera.lowering = true;
       camera.pos = p;
       dirty = true;
     }
 }
 function resetMotion() {
   keys.clear();
+  turnRate = 0;
   hold = wheel = 0;
   velocity = [0, 0, 0];
 }
-let velocity = [0, 0, 0];
+let velocity = [0, 0, 0],
+  turnRate = 0,
+  showReticle = true;
 function modeTo(m) {
   mode = m;
+  dirty = true;
   for (const id of ["walk", "fly", "orbit"]) {
     $(id).classList.toggle("on", id === m);
     $(id).setAttribute("aria-pressed", String(id === m));
@@ -365,7 +374,7 @@ function modeTo(m) {
       ? "Drag to orbit · Scroll to zoom · Click a building to visit"
       : m === "fly"
         ? "Drag up to advance · Right-drag to look · E / Q for height"
-        : "Drag to look · Arrow keys or WASD to walk";
+        : "↑ ↓ Walk · ← → Turn · Drag to look · F to visit";
   if (matchMedia("(pointer:coarse)").matches)
     $("hint").textContent =
       m === "orbit"
@@ -377,7 +386,7 @@ function modeTo(m) {
 function orbit(yaw, pitch, distance, target = pivot) {
   // Test the swept path as well as the endpoint, even for a large trackpad gesture.
   const pos = sub(target, mul(basis({ yaw, pitch }).forward, distance));
-  if (blocked(pos) || !clear(camera.pos, pos)) return;
+  if (blocked(pos) || nearTree(pos) || !clear(camera.pos, pos)) return;
   const n = Math.ceil(dist(camera.pos, pos) / 0.2);
   for (let i = 1; i <= n; i++) {
     const point = mix(camera.pos, pos, i / n);
@@ -464,9 +473,11 @@ function panel(open = false, help = false) {
   $("panel").scrollTop = 0;
 }
 // Keep approaches to the forecourt over the central steps, clear of the large trees.
-obstacle([18.8, -54, 54, -42], -5, 10);
+// Only guided transfers need this broad detour. Zoom uses the individual crowns.
+const transferArea = [18.54, -54.26, -5, 54.26, -41.74, 10];
 // Route around the low branch which overhangs the terrace rail.
 obstacle([30.85, -41, 31.85, -40.1], 0, 3.6);
+const transferBoxes = [...boxes, transferArea];
 const via = [
   [31.35, -39.45, 1.7],
   [26.9, 52, 2],
@@ -503,7 +514,7 @@ const via = [
 // Route shorter hops through open passages. A vertical hop outside the stair portal
 // is available for direct jumps. The guided route below follows each flight.
 function route(a, b) {
-  if (clear(a, b)) return [a, b];
+  if (clear(a, b, transferBoxes)) return [a, b];
   const nodes = [a, b, ...via],
     cost = nodes.map(() => Infinity),
     prev = [],
@@ -519,7 +530,7 @@ function route(a, b) {
     for (let j = 1; j < nodes.length; j++)
       if (!done.has(j)) {
         const w = cost[i] + dist(nodes[i], nodes[j]);
-        if (w < cost[j] && clear(nodes[i], nodes[j])) {
+        if (w < cost[j] && clear(nodes[i], nodes[j], transferBoxes)) {
           prev[j] = i;
           cost[j] = w;
         }
@@ -736,51 +747,155 @@ function selectPoint(x, y) {
   const id = gpu.pick(x, y);
   if (stops[id]) visit(id);
 }
-// The raised terrace has less than one metre behind the authored viewpoints.
-// A continuous crane move clears the railing first, then backs over the trees.
-// Keep the initial pose so the same scroll or pinch can be reversed.
+// Use the same tree centres and scales as the instanced Blender meshes. Bound
+// the entire crown including the alpha-mapped sprays above the solid leaves.
+const crowns = world.batches
+  .slice(2, world.firstLeaves)
+  .flatMap(([, , instances]) =>
+    instances.map(([x, y, z, h]) => [
+      x,
+      y,
+      h * 0.64 + 0.6,
+      z + h * 1.21 + 0.75,
+    ]),
+  );
+function nearTree([x, y, z]) {
+  if (z > 25 || (x > 0 && x < 53 && y > -37 && y < 53)) return false;
+  return crowns.some(
+    ([tx, ty, r, top]) => z < top && (x - tx) ** 2 + (y - ty) ** 2 < r * r,
+  );
+}
 function endPullback() {
   pullback = null;
   dirty = true;
 }
-function terraceZoom(amount) {
+function retreatPath(start) {
+  // Under a canopy or on a landing, leave through the open span first.
+  const [sx, sy, sz] = start.pos;
+  let points = [start.pos];
+  if (sx > 15 && sx < 21 && sy < 0 && sy > -10 && sz < 11.9) {
+    points = route(start.pos, [sx, 1, sz]) || points;
+  } else if (sx > 19.7 && sx < 30.3 && sy > 39.55 && sy < 45.3 && sz < 3.21) {
+    points = route(start.pos, [26.9, 38, 1.8]) || points;
+  }
+  const origin = points.at(-1);
+  const [x, y, z] = origin;
+  const dx = -Math.sin(start.yaw),
+    dy = -Math.cos(start.yaw);
+  // Build a height profile along the reverse bearing. Look ahead before
+  // reaching a roof, terrace, or crown so even a large pinch clears it.
+  const step = 0.4,
+    heights = [];
+  const trees = crowns.filter(
+    ([tx, ty, r, top]) =>
+      top > z && Math.abs((tx - x) * dy - (ty - y) * dx) < r + step,
+  );
+  const slope = Math.max(0.43, Math.tan(clamp(-start.pitch, 0, 1.45)));
+  for (let i = 0; i < 535; i++) {
+    const d = i * step,
+      u = x + dx * d,
+      v = y + dy * d;
+    let h = z + slope * d;
+    if (
+      h > 173 ||
+      Math.abs(u - center[0]) > 226 ||
+      Math.abs(v - center[1]) > 226
+    )
+      break;
+    if (h < 25) {
+      h = Math.max(h, flightFloor([u, v, h]));
+      for (const [x0, y0, , x1, y1, top] of boxes)
+        if (
+          u >= x0 - step &&
+          u <= x1 + step &&
+          v >= y0 - step &&
+          v <= y1 + step
+        )
+          h = Math.max(h, top + 0.9);
+      for (const [tx, ty, r, top] of trees)
+        if ((u - tx) ** 2 + (v - ty) ** 2 < (r + step) ** 2)
+          h = Math.max(h, top);
+    }
+    heights.push(h);
+  }
+  // Round the approach to the highest obstacle, never descending behind it.
+  for (let i = heights.length - 2; i >= 0; --i)
+    heights[i] = Math.max(heights[i], heights[i + 1] - step * 1.65);
+  let high = z;
+  for (let i = 0; i < heights.length; i++) {
+    high = Math.max(high, heights[i]);
+    const p = [x + i * step * dx, y + i * step * dy, high];
+    if (!clear(points.at(-1), p)) break;
+    if (dist(points.at(-1), p) > 0.0001) points.push(p);
+  }
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++)
+    lengths.push(lengths[i - 1] + dist(points[i - 1], points[i]));
+  return { points, lengths };
+}
+function pullAway(amount) {
   if (!pullback) {
-    pullback = { start: camera, mode, startLens: lens, t: 0 };
-    modeTo("fly");
-    $("hint").textContent =
-      "Zoom out for the campus · Zoom in to return to the doors";
+    const view = basis(camera);
+    const depth =
+      mode === "orbit" ? radius : clamp(gpu.focusDistance(view) || 15, 1, 110);
+    const target =
+      mode === "orbit" ? pivot : add(camera.pos, mul(view.forward, depth));
+    const path = retreatPath(camera);
+    pullback = {
+      start: camera,
+      mode,
+      startLens: lens,
+      t: 0,
+      target,
+      depth,
+      ...path,
+    };
+    velocity = [0, 0, 0];
+    if (mode !== "orbit") keys.clear();
+    turnRate = 0;
+    if (mode !== "orbit") modeTo("fly");
+    $("hint").textContent = "Zoom out for a wider view · Zoom in to return";
   }
   const f = pullback;
-  f.t = clamp(f.t + amount, 0, 4);
+  const speed = clamp(f.depth, 6, 75);
+  const length = f.lengths.at(-1);
+  const maxT = Math.log1p(length / speed) + 0.6;
+  f.t = clamp(f.t + amount, 0, maxT);
   if (f.t < 0.0001) {
     camera = f.start;
     lens = f.startLens;
     modeTo(f.mode);
+    if (mode === "orbit") radius = f.depth;
     endPullback();
     return;
   }
-  const [x, y, z] = f.start.pos;
-  const t = f.t;
-  const back = Math.max(0, t - 0.83);
-  const widen = ease(Math.min(1, t / 0.51));
-  const above = ease(Math.min(1, back / 2.4));
-  const pos = [
-    x + (24 - x) * above,
-    y - 1.08 * widen - 15 * Math.pow(back, 1.64),
-    z + 10.8 * t + 2.4 * back * back,
-  ];
-  const framing = look(pos, [x + (24 - x) * above, -33 + 35 * above, 3.7]);
-  const follow = ease(Math.min(1, t / 0.55));
-  camera = {
-    pos,
-    yaw: f.start.yaw + angleDiff(f.start.yaw, framing.yaw) * follow,
-    pitch: f.start.pitch + (framing.pitch - f.start.pitch) * follow,
-  };
-  const wide = Math.max(1.79, f.startLens);
-  lens =
+  const d = Math.min(length, speed * Math.expm1(f.t));
+  let i = 1;
+  while (i < f.lengths.length - 1 && f.lengths[i] < d) i++;
+  const pos = length
+    ? mix(
+        f.points[i - 1],
+        f.points[i],
+        (d - f.lengths[i - 1]) / (f.lengths[i] - f.lengths[i - 1]),
+      )
+    : f.start.pos.slice();
+  camera = look(pos, f.target);
+  if (mode === "orbit") radius = dist(pos, pivot);
+  // Gradually leave the wide architectural lens as more space opens up.
+  // At the site boundary, continue optically rather than crossing the terrain.
+  const ratio = Math.max(1, dist(pos, f.target) / f.depth);
+  // Give a little optical room when a close obstacle requires lifting first.
+  const rising = clamp((pos[2] - f.start.pos[2]) / Math.max(1, d), 0, 1);
+  const margin =
     1 +
-    (f.startLens - 1 + (wide - f.startLens) * widen) *
-      (1 - ease(clamp((t - 0.78) / 1.4, 0, 1)));
+    0.31 *
+      rising *
+      ease(Math.min(1, f.t / 0.48)) *
+      (1 - ease(clamp((f.t - 0.55) / 1.5, 0, 1)));
+  lens =
+    margin *
+    Math.max(1, f.startLens / Math.pow(ratio, 0.52)) *
+    Math.exp(Math.max(0, f.t - (maxT - 0.6)));
   dirty = true;
 }
 function zoom(amount) {
@@ -788,7 +903,7 @@ function zoom(amount) {
     wheel = clamp(wheel + amount, -0.65, 0.65);
     return;
   }
-  if (pullback) return terraceZoom(amount);
+  if (pullback || amount > 0) return pullAway(amount);
   if (lens > 1 && amount < 0) {
     const change = Math.max(amount, -Math.log(lens));
     delete camera.fit;
@@ -807,20 +922,7 @@ function zoom(amount) {
     const start = camera.pos;
     const speed = mode === "walk" ? 5 : clamp(start[2] * 0.55, 8, 36);
     const delta = mul(levelForward(), -amount * speed);
-    if (
-      amount > 0 &&
-      start[1] >= -40.57 &&
-      start[1] < -33 &&
-      start[2] < 9 &&
-      start[0] >= -5 &&
-      start[0] <= 60 &&
-      delta[1] < 0 &&
-      (start[0] < 10.32 || start[0] > 18.68)
-    ) {
-      const fraction = clamp((-40.56 - start[1]) / delta[1], 0, 1);
-      moveBy(mul(delta, fraction));
-      if (fraction < 1) terraceZoom(amount * (1 - fraction));
-    } else moveBy(delta);
+    moveBy(delta);
   }
 }
 function prepareZoom() {
@@ -866,8 +968,9 @@ canvas.onpointermove = (e) => {
   if (!dragged && Math.hypot(x, y) < 3) return;
   cancel();
   if (pullback) {
-    pullback = null;
-    modeTo("fly");
+    endPullback();
+    wheel = 0;
+    modeTo(mode);
   }
   dragged = true;
   mouse.x = e.clientX;
@@ -954,6 +1057,21 @@ window.onkeydown = (e) => {
     cancel();
     return;
   }
+  if (e.code === "KeyV" && !e.repeat) {
+    showReticle = !showReticle;
+    dirty = true;
+    return;
+  }
+  if (
+    e.code === "KeyF" &&
+    !e.repeat &&
+    !flight &&
+    !touring &&
+    $("panel").hidden
+  ) {
+    selectPoint(innerWidth / 2, innerHeight / 2);
+    return;
+  }
   if (e.code === "KeyP" && !e.repeat) {
     panel();
     hideTip();
@@ -985,9 +1103,14 @@ window.onkeydown = (e) => {
     !/^Arrow(Up|Down)$/.test(e.code)
   )
     modeTo("fly");
-  if (pullback && !e.code.startsWith("Shift")) {
-    pullback = null;
-    modeTo("fly");
+  if (
+    pullback &&
+    !e.code.startsWith("Shift") &&
+    !(mode === "orbit" && /^Arrow(Up|Down)$/.test(e.code))
+  ) {
+    endPullback();
+    wheel = 0;
+    modeTo(mode);
   }
   keys.add(e.code);
 };
@@ -999,6 +1122,10 @@ window.onblur = () => {
 };
 window.onresize = () => {
   if (camera.fit) lens = viewLens(camera);
+  if (pullback?.start.fit) {
+    pullback.startLens = viewLens(pullback.start);
+    pullAway(0);
+  }
   dirty = true;
 };
 let before = 0;
@@ -1021,11 +1148,27 @@ function frame(time) {
     zoom(d);
   }
   if (!flight && !touring && mode === "walk") {
-    // Settle authored views to walking height before the first step.
-    const z = floorAt(camera.pos) + eyeHeight,
+    // A frontage can start above head height. Ease down only when walking.
+    if (camera.lowering) {
+      camera.lift *= Math.exp(-dt * 5);
+      if (camera.lift < 0.002) {
+        delete camera.lift;
+        delete camera.lowering;
+      }
+    }
+    const z = floorAt(camera.pos) + eyeHeight + (camera.lift || 0),
       dz = z - camera.pos[2];
     if (Math.abs(dz) > 0.001) {
       camera.pos[2] += dz * (1 - Math.exp(-dt * 10));
+      dirty = true;
+    }
+  }
+  if (!flight && !touring && !pullback) {
+    const steer = down("ArrowRight") - down("ArrowLeft");
+    turnRate +=
+      (steer * 1.42 - turnRate) * (1 - Math.exp(-dt * (steer ? 15 : 28)));
+    if (Math.abs(turnRate) > 0.001) {
+      camera.yaw += turnRate * dt;
       dirty = true;
     }
   }
@@ -1043,10 +1186,7 @@ function frame(time) {
           levelForward(),
           down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown"),
         ),
-        mul(
-          basis(camera).right,
-          down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft"),
-        ),
+        mul(basis(camera).right, down("KeyD") - down("KeyA")),
       ),
       [0, 0, mode === "fly" ? down("KeyE") - down("KeyQ") : 0],
     );
@@ -1063,6 +1203,10 @@ function frame(time) {
     const minimum =
       mode === "walk" ? floorAt(camera.pos) + 0.8 : flightFloor(camera.pos);
     if (camera.pos[2] < minimum) camera.pos[2] = minimum;
+    $("reticle").toggleAttribute(
+      "hidden",
+      !showReticle || mode === "orbit" || !!flight || touring,
+    );
     gpu.draw(basis(camera));
     dirty = false;
   }
