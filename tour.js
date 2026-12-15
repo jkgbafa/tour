@@ -761,8 +761,11 @@ const crowns = world.batches
   );
 function nearTree([x, y, z]) {
   if (z > 25 || (x > 0 && x < 53 && y > -37 && y < 53)) return false;
+  // Allow walking within the outer 25 cm of the zoom safety margin,
+  // notably along the terrace at the Flow chapel.
   return crowns.some(
-    ([tx, ty, r, top]) => z < top && (x - tx) ** 2 + (y - ty) ** 2 < r * r,
+    ([tx, ty, r, top]) =>
+      z < top - 0.15 && (x - tx) ** 2 + (y - ty) ** 2 < (r - 0.25) ** 2,
   );
 }
 function endPullback() {
