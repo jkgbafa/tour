@@ -37,6 +37,12 @@ function home() {
 // Centre each elevation on the whole wall. The stairs, opposite buildings
 // and the terrace rail limit how far back a visitor can stand.
 function frontage(id) {
+  if (id === 15) {
+    const view = look([59.48, -22, 4.65], [55, -22, 4.75]);
+    view.lift = 2.95;
+    view.fit = [11.15 / 4.32, 5.5 / 4.32];
+    return view;
+  }
   const existing = id >= 13,
     landing = id >= 6 && id <= 8;
   const [x0, y0, x1, y1] = existing
@@ -62,7 +68,7 @@ function frontage(id) {
     : [7.35, 7.6, 6.65, 6.65, 5.5, 4.9, 4.9, 4.9, 4.52, 10.6, 7.65, 4.48][
         id - 1
       ];
-  const eye = id === 15 ? 4.25 : landing ? 1.88 : 1.7;
+  const eye = landing ? 1.88 : 1.7;
   const pos = [
     x + (side ? (face === "W" ? -distance : distance) : 0),
     y + (side ? 0 : face === "S" ? -distance : distance),
@@ -70,10 +76,10 @@ function frontage(id) {
   ];
   const top = Math.atan2(height + 0.23 - eye, distance - 0.15);
   const bottom = Math.atan2(-eye, distance - (existing ? 1.48 : 0.52));
-  const pitch = id === 15 ? 0.035 : (top + bottom) / 2;
+  const pitch = (top + bottom) / 2;
   const view = look(pos, [x, y, base + eye + distance * Math.tan(pitch)]);
   // Keep the elevated architectural view until the visitor starts walking.
-  if (id === 15) view.lift = eye - 1.7;
+
   const depth = (distance - 0.15) * Math.cos(pitch) - eye * Math.sin(pitch);
   view.fit = [
     (width / 2 + 0.15) / depth,
@@ -103,10 +109,10 @@ world.titles.forEach((name, i) => {
     name,
     frontage(i + 1),
     i >= 12
-      ? "Existing campus"
+      ? "Existing buildings"
       : "Room " +
           String(i + 1).padStart(2, "0") +
-          ([" · Top floor", " · Middle level", " · Ground level"][i - 5] || ""),
+          ([" · Top floor", " · Middle floor", " · Ground floor"][i - 5] || ""),
   );
 });
 for (let i = 16; i < 20; i++) {
@@ -119,7 +125,7 @@ for (let i = 16; i < 20; i++) {
 stop(
   20,
   "Upper landing",
-  look([18, -0.53, 10.18], [21, 26, 6.5]),
+  look([18, -2.62, 10.28], [21, 26, 6.5]),
   "Stair hall",
 );
 stop(21, "Tower gate", look([26.9, 56, 2.3], [24, 32, 3.35]), "Entrance");
@@ -132,7 +138,7 @@ stop(
 stop(
   23,
   "Stair hall",
-  look([18, 14, 1.72], [18, 0, 4.15]),
+  { ...look([18, 16.9, 6.15], [18, 0, 6.35]), lift: 4.45, fit: [0.42, 0.43] },
   "Steps to the Anointing",
 );
 stop(
@@ -147,7 +153,7 @@ stop(
   look([52, 67, 47], [21, 21, 2]),
   "Aerial view",
 );
-stop(26, "Forecourt", look([14.5, -50, 5], [24, -29, 3]), "Existing campus");
+stop(26, "Forecourt", look([14.5, -50, 5], [24, -29, 3]), "Existing buildings");
 stop(
   27,
   "Gate approach",
@@ -197,6 +203,8 @@ obstacle([20.78, -10, 21, 0], -5, 12);
 for (const x of [20.15, 25, 29.85])
   obstacle([x - 0.16, 39.85, x + 0.16, 40.23], -3, 3.72);
 obstacle([20, 39.85, 30, 45], 3.21, 6.62);
+obstacle([20.3, 39.99, 24.85, 40.11], 0, 3.5);
+const landingGlass = [15, -0.41, 3.4, 21, 0.1, 12.35];
 for (const z of [4.2, 8.4]) obstacle([15, -3.25, 21, 0], z - 0.6, z + 0.66);
 const inside = (p, r) => p.every((v, i) => v > r[i] && v < r[i + 3]);
 function clear(a, b, obstacles = boxes) {
@@ -347,7 +355,7 @@ function moveBy(v) {
         p[2] = floor + eyeHeight + (camera.lift || 0);
       } else if (axis === 2) p[2] = clamp(p[2], flightFloor(p), 175);
       else if (p[2] < flightFloor(p)) continue;
-      if (blocked(p) || nearTree(p)) continue;
+      if (blocked(p) || nearTree(p) || inside(p, landingGlass)) continue;
       if (camera.lift) camera.lowering = true;
       camera.pos = p;
       dirty = true;
@@ -374,7 +382,7 @@ function modeTo(m) {
       ? "Drag to orbit · Scroll to zoom · Click a building to visit"
       : m === "fly"
         ? "Drag up to advance · Right-drag to look · E / Q for height"
-        : "↑ ↓ Walk · ← → Turn · Drag to look · F to visit";
+        : "Drag to look around · Use arrow keys to walk and turn";
   if (matchMedia("(pointer:coarse)").matches)
     $("hint").textContent =
       m === "orbit"
@@ -386,7 +394,13 @@ function modeTo(m) {
 function orbit(yaw, pitch, distance, target = pivot) {
   // Test the swept path as well as the endpoint, even for a large trackpad gesture.
   const pos = sub(target, mul(basis({ yaw, pitch }).forward, distance));
-  if (blocked(pos) || nearTree(pos) || !clear(camera.pos, pos)) return;
+  if (
+    blocked(pos) ||
+    nearTree(pos) ||
+    !clear(camera.pos, pos) ||
+    !clear(camera.pos, pos, [landingGlass])
+  )
+    return;
   const n = Math.ceil(dist(camera.pos, pos) / 0.2);
   for (let i = 1; i <= n; i++) {
     const point = mix(camera.pos, pos, i / n);
@@ -438,7 +452,37 @@ function switchMode(next) {
 function label(s) {
   $("name").textContent = s.name;
   $("eyebrow").textContent = s.group;
+  if (lastStop === 15 && s.id !== 15 && location.protocol.startsWith("http")) {
+    const url = new URL(location.href);
+    url.searchParams.delete("design");
+    url.searchParams.delete("visit");
+    history.replaceState(null, "", url);
+  }
   lastStop = s.id;
+  const code =
+    s.id <= 12
+      ? "R" + String(s.id).padStart(2, "0") + "-A"
+      : s.id <= 15
+        ? ["E01-A", "E02-A", "E03-C"][s.id - 13]
+        : s.id <= 19
+          ? "T0" + (s.id - 15) + "-A"
+          : [
+              "S03-A",
+              "T05-A",
+              "S04-B",
+              "S00-A",
+              "S05-A",
+              "S06-B",
+              "S07-A",
+              "S04-A",
+              "S06-A",
+            ][s.id - 20];
+  $("photos").onclick = () =>
+    (location.href =
+      "photos.html#" + ((s.id === 15 && $("versions").dataset.photo) || code));
+  for (const b of $("places").querySelectorAll("button"))
+    b.toggleAttribute("data-current", Number(b.dataset.id) === s.id);
+  $("versions").hidden = s.id !== 15 || touring;
 }
 function playLabel() {
   $("play").querySelector("span").textContent = touring
@@ -469,6 +513,7 @@ function panel(open = false, help = false) {
   $("menu").setAttribute("aria-expanded", String(open && !help));
   $("heading").textContent = help ? "How to explore" : "Destinations";
   $("places").hidden = help;
+  $("resources").hidden = help;
   $("instructions").hidden = !help;
   $("panel").scrollTop = 0;
 }
@@ -477,7 +522,7 @@ function panel(open = false, help = false) {
 const transferArea = [18.54, -54.26, -5, 54.26, -41.74, 10];
 // Route around the low branch which overhangs the terrace rail.
 obstacle([30.85, -41, 31.85, -40.1], 0, 3.6);
-const transferBoxes = [...boxes, transferArea];
+const transferBoxes = [...boxes, transferArea, landingGlass];
 const via = [
   [31.35, -39.45, 1.7],
   [26.9, 52, 2],
@@ -498,6 +543,8 @@ const via = [
   [38, -7.8, 1.8],
   [34, -8.7, 1.8],
   [34, -37, 1.8],
+  [58, -37, 2.4],
+  [58, -7.8, 2.5],
   [18, -37, 1.8],
   [14, -39, 2],
   [26.9, 47, 10],
@@ -513,7 +560,34 @@ const via = [
 ];
 // Route shorter hops through open passages. A vertical hop outside the stair portal
 // is available for direct jumps. The guided route below follows each flight.
+// Travel between landings by the two stair flights rather than the glazed openings.
+function landingLevel([x, y, z]) {
+  return x > 15 && x < 21 && y < 0 && y >= -3.25 && z < 11.9
+    ? Math.round((z - 1.88) / 4.2)
+    : 0;
+}
 function route(a, b) {
+  const onFlight = ([x, y, z]) =>
+    x > 15 && x < 21 && y < -3.25 && y > -10 && z < 12;
+  if (onFlight(a) || onFlight(b)) return freeRoute(a, b);
+  const i = landingLevel(a),
+    j = landingLevel(b);
+  if (i === j) return freeRoute(a, b);
+  if (i > j) return route(b, a)?.reverse() || null;
+  const steps = i ? [a] : freeRoute(a, [18, -1.6, 1.88]);
+  if (!steps) return null;
+  for (let k = i; k < j; k++) {
+    const z = 1.88 + k * 4.2;
+    steps.push(
+      [19.45, -2.9, z],
+      [19.45, -8.25, z + 2.1],
+      [16.55, -8.25, z + 2.1],
+      [16.55, -2.9, z + 4.2],
+    );
+  }
+  return [...steps, b];
+}
+function freeRoute(a, b) {
   if (clear(a, b, transferBoxes)) return [a, b];
   const nodes = [a, b, ...via],
     cost = nodes.map(() => Infinity),
@@ -707,10 +781,10 @@ function play() {
   playLabel();
 }
 for (const [name, list] of [
-  ["Campus", [28, 21, 22, 23, 20, 25, 26]],
   ["Steps to the Anointing", Array.from({ length: 12 }, (_, i) => i + 1)],
+  ["Stair hall", [23, 20]],
   ["Existing buildings", [13, 14, 15]],
-  ["Towers", [16, 17, 18, 19]],
+  ["Towers", [16, 17, 18, 19, 21]],
 ]) {
   const title = document.createElement("small");
   title.textContent = name;
@@ -719,9 +793,20 @@ for (const [name, list] of [
     const b = document.createElement("button"),
       span = document.createElement("span");
     b.dataset.id = id;
-    span.textContent =
-      id < 13 ? String(id).padStart(2, "0") : id < 16 ? "E" + (id - 12) : "↗";
-    b.append(span, document.createTextNode(stops[id].name));
+    if (id <= 12) {
+      span.className = "room-no";
+      span.textContent = String(id).padStart(2, "0");
+      b.append(span);
+    }
+    const text = document.createElement("span");
+    text.className = "place-name";
+    text.textContent = stops[id].name;
+    if ([6, 7, 8].includes(id)) {
+      const level = document.createElement("em");
+      level.textContent = ["Top floor", "Middle floor", "Ground floor"][id - 6];
+      text.append(level);
+    }
+    b.append(text);
     b.onclick = () => visit(id);
     $("places").append(b);
   }
@@ -777,7 +862,11 @@ function retreatPath(start) {
   const [sx, sy, sz] = start.pos;
   let points = [start.pos];
   if (sx > 15 && sx < 21 && sy < 0 && sy > -10 && sz < 11.9) {
-    points = route(start.pos, [sx, 1, sz]) || points;
+    // An inspection zoom may pass through clear glass. Foot travel and
+    // destination transfers use the stairs. Keep clear of the vertical frames.
+    const bay = clamp(Math.floor((sx - 15.29) / 1.807), 0, 2);
+    const opening = [16.19 + bay * 1.807, 1, sz];
+    if (clear(start.pos, opening)) points.push(opening);
   } else if (sx > 19.7 && sx < 30.3 && sy > 39.55 && sy < 45.3 && sz < 3.21) {
     points = route(start.pos, [26.9, 38, 1.8]) || points;
   }
@@ -1232,6 +1321,7 @@ function frame(time) {
 renderer(canvas)
   .then((r) => {
     gpu = r;
+    facadeDesigns(gpu);
     const start = Number(new URLSearchParams(location.search).get("visit"));
     const s = stops[start] || stops[22];
     camera = { ...s.view, pos: s.view.pos.slice() };

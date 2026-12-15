@@ -11,21 +11,36 @@
     <style>
       :root {
         font:
-          15px "Avenir Next",
+          15px -apple-system,
+          BlinkMacSystemFont,
+          "SF Pro Text",
           system-ui,
           sans-serif;
-        color: #fffaf1;
-        background: #1b271e;
-        --paper: #f7f2e7;
-        --dark: #1b3128;
-        --glass: #17261fe3;
+        color: white;
+        background: #242427;
+        -webkit-font-smoothing: antialiased;
+        --ink: #19191c;
+        --line: rgba(20, 20, 30, 0.1);
+        --shine:
+          inset 0 1px 0 #ffffffb0, inset 0 0 0 0.85px #ffffff85,
+          0 4px 18px #15151a15, 0 1px 3px #15151a10;
       }
       * {
         box-sizing: border-box;
       }
-      body {
+      body,
+      h1,
+      h2,
+      p {
         margin: 0;
+      }
+      body {
         overflow: hidden;
+      }
+      [hidden],
+      body.presenting :is(header, footer, #reticle, .tools, #tip, #versions),
+      body.presenting:after {
+        display: none !important;
       }
       canvas,
       body:after {
@@ -36,45 +51,28 @@
         touch-action: none;
         cursor: grab;
       }
-      #reticle {
-        position: fixed;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        width: 26px;
-        height: 26px;
-        pointer-events: none;
-        color: #fffdf5;
-        filter: drop-shadow(0 1px 2px #000b) drop-shadow(0 0 1px #0007);
-        z-index: 2;
-      }
-      body:has(#panel:not([hidden])) #reticle {
-        display: none;
-      }
       canvas:active {
         cursor: grabbing;
-      }
-      body.presenting :is(header, footer, .tools, #tip, #reticle),
-      body.presenting:after {
-        display: none;
       }
       body:after {
         content: "";
         pointer-events: none;
         background: linear-gradient(
-          #0c1c18a8,
+          #11131869,
           transparent 20%,
-          transparent 68%,
-          #0b1715ab
+          transparent 69%,
+          #101118a6
         );
         z-index: 1;
       }
       header,
       footer,
+      #reticle,
       .tools,
       #tip,
       #loading,
-      aside {
+      aside,
+      #versions {
         position: fixed;
         z-index: 2;
       }
@@ -86,10 +84,10 @@
         align-items: center;
         justify-content: space-between;
         pointer-events: none;
-        gap: 16px;
+        gap: 18px;
       }
       header {
-        top: 28px;
+        top: max(24px, env(safe-area-inset-top));
       }
       footer {
         bottom: max(28px, env(safe-area-inset-bottom));
@@ -108,273 +106,427 @@
         border: 0;
         text-decoration: none;
         background: none;
+        touch-action: manipulation;
       }
       button:focus-visible,
       a:focus-visible {
-        outline: 3px solid #efae51;
+        outline: 3px solid #007aff;
+        outline-offset: 2px;
       }
       button,
       nav,
       .side,
-      .brand {
+      .brand,
+      #versions,
+      #choices {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 9px;
       }
       button {
-        padding: 12px 17px;
-        border-radius: 28px;
+        padding: 12px 18px;
+        border-radius: 32px;
         font-size: 14px;
+        letter-spacing: -0.015em;
         font-weight: 550;
         justify-content: center;
-        transition: background 0.18s;
+        transition:
+          background 0.18s,
+          transform 0.18s;
       }
-      button:hover,
-      button.on {
-        background: #ffffff30;
+      button:active {
+        transform: scale(0.97);
       }
       .brand {
-        font:
-          clamp(20px, 2.15vw, 32px) Georgia,
-          serif;
-        letter-spacing: -0.04em;
-        text-shadow: 0 1px 10px #0006;
+        font-size: clamp(20px, 2vw, 29px);
+        font-weight: 600;
+        letter-spacing: -0.052em;
+        text-shadow: 0 2px 14px #0005;
       }
       svg {
         width: 19px;
         height: 19px;
         fill: none;
         stroke: currentColor;
-        stroke-width: 1.65;
+        stroke-width: 1.7;
         stroke-linecap: round;
         stroke-linejoin: round;
         flex-shrink: 0;
       }
       .brand svg {
-        width: 46px;
-        height: 45px;
-        stroke-width: 1.45;
+        width: 39px;
+        height: 39px;
+        stroke-width: 1.6;
       }
-      .solid {
-        background: var(--paper);
-        color: var(--dark);
+      #reticle {
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 25px;
+        height: 25px;
+        pointer-events: none;
+        filter: drop-shadow(0 1px 2px #0009) drop-shadow(0 0 1px #0007);
       }
-      .solid:hover {
-        background: white;
+      body:has(#panel:not([hidden]))
+        :is(#reticle, #versions, .tools, header nav, footer nav) {
+        visibility: hidden;
       }
       .glass,
+      .solid,
       aside,
-      #tip {
-        background: var(--glass);
-        backdrop-filter: blur(15px);
-        box-shadow: 0 3px 18px #0001;
-      }
-      .glass {
+      #tip,
+      #versions {
+        color: var(--ink);
+        background:
+          linear-gradient(145deg, #ffffff70, #ffffff22),
+          rgba(244, 244, 247, 0.43);
+        -webkit-backdrop-filter: blur(28px) saturate(135%);
+        backdrop-filter: blur(28px) saturate(135%);
+        box-shadow: var(--shine);
         border-radius: 40px;
-        padding: 4px;
-        gap: 2px;
       }
-      .glass button {
-        padding: 11px 14px;
+      .solid {
+        background: rgba(255, 255, 255, 0.88);
       }
-      #menu {
-        padding: 13px 22px;
+      .glass:hover:not(nav, .tools),
+      .solid:hover {
+        background: #fffffff5;
       }
-      #home {
-        padding: 12px 19px;
+      #menu,
+      #home,
+      #play {
+        height: 46px;
       }
       #play {
-        padding: 14px 24px;
-        background: var(--paper);
-        color: var(--dark);
+        padding: 0 22px;
       }
-      #play:hover {
-        background: white;
+      .mode,
+      #versions {
+        padding: 5px;
+        gap: 3px;
+      }
+      .mode button,
+      #choices button,
+      #addArt {
+        padding: 10px 14px;
+        font-size: 14px;
+      }
+      .mode button:hover,
+      .tools button:hover,
+      #choices button:hover,
+      #addArt:hover {
+        background: #ffffff65;
+      }
+      .mode button.on,
+      #choices button[aria-pressed="true"] {
+        background: #fffffff0;
+        box-shadow:
+          0 1px 5px #0001,
+          inset 0 1px 0 white;
       }
       .tools {
         right: 3%;
-        top: 47%;
+        top: 48%;
         display: grid;
         transform: translateY(-50%);
-        gap: 1px;
-        border-radius: 28px;
+        gap: 2px;
+        padding: 5px;
       }
       .tools button {
-        padding: 12px;
+        padding: 11px;
       }
       .tools svg {
         width: 20px;
         height: 20px;
       }
-      p,
-      h1 {
-        margin: 0;
+      #tip {
+        padding: 9px 14px;
+        pointer-events: none;
+        max-width: 280px;
+        font-size: 14px;
+        background: #fffc;
+        border-radius: 15px;
+      }
+      footer > div {
+        text-shadow: 0 1px 12px #0007;
       }
       h1 {
-        font:
-          normal clamp(25px, 3.1vw, 47px) Georgia,
-          serif;
-        line-height: 1.07;
-        letter-spacing: -0.034em;
+        font-size: clamp(27px, 3vw, 47px);
+        line-height: 1.08;
+        letter-spacing: -0.048em;
         text-wrap: balance;
-        max-width: 51vw;
-        text-shadow: 0 1px 14px #0005;
+        max-width: 54vw;
+        font-weight: 600;
       }
       small {
         display: block;
-        font-size: 10px;
-        text-transform: uppercase;
-        font-weight: 650;
-        letter-spacing: 0.2em;
-        color: #ebd7ad;
-        margin-bottom: 9px;
+        font-weight: 600;
+        font-size: 13px;
+        letter-spacing: -0.01em;
+      }
+      #eyebrow {
+        margin-bottom: 7px;
+        opacity: 0.9;
       }
       #hint {
+        margin-top: 10px;
         font-size: 13px;
-        opacity: 0.94;
-        margin-top: 11px;
-        text-shadow: 0 1px 4px #000a;
+        opacity: 0.9;
       }
       aside {
-        right: 2%;
+        right: 18px;
         top: 18px;
         bottom: 18px;
-        width: min(385px, 96%);
-        border-radius: 20px;
+        width: min(392px, calc(100% - 36px));
         z-index: 5;
-        padding: 20px 16px;
         overflow: auto;
-        scrollbar-width: thin;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        border-radius: 30px;
+        padding: 18px 16px 24px;
+        background:
+          linear-gradient(148deg, #ffffff63, #ffffff20 50%, #ffffff43),
+          rgba(242, 243, 247, 0.59);
+        -webkit-backdrop-filter: blur(42px) saturate(115%);
+        backdrop-filter: blur(42px) saturate(115%);
+        box-shadow:
+          var(--shine),
+          0 18px 64px #11121e24;
+        animation: open 0.23s ease-out;
       }
-      aside h2 {
-        margin: 0;
-        font:
-          26px Georgia,
-          serif;
+      @keyframes open {
+        from {
+          opacity: 0;
+          transform: translateX(14px) scale(0.985);
+        }
+      }
+      aside::-webkit-scrollbar,
+      #choices::-webkit-scrollbar {
+        display: none;
       }
       aside .side {
         justify-content: space-between;
-        margin: 0 6px 12px;
+        margin: 0 2px 6px 10px;
       }
-      aside button:not(#close),
-      aside a {
-        border-radius: 8px;
-        width: 100%;
-        display: flex;
-        text-align: left;
-        justify-content: start;
-        gap: 13px;
-        font-size: 14px;
-        padding: 11px 12px;
+      aside h2 {
+        font-size: 26px;
+        letter-spacing: -0.044em;
+        font-weight: 650;
+      }
+      aside #close,
+      #removeArt {
+        background: #fff8;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border-radius: 50%;
+      }
+      aside #close svg {
+        width: 17px;
+        height: 17px;
+        stroke-width: 2.2;
+      }
+      aside #close:hover {
+        background: white;
       }
       aside small {
-        margin: 24px 12px 8px;
+        font-size: 14px;
+        color: #404044;
+        margin: 21px 10px 8px;
+        letter-spacing: -0.012em;
       }
-      aside span {
-        font-variant-numeric: tabular-nums;
-        font-size: 12px;
-        color: #dec797;
+      #places small:not(:first-child),
+      #resources > small {
+        border-top: 1px solid var(--line);
+        padding-top: 18px;
+        margin-top: 16px;
       }
+      #places button,
+      aside a {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        font-size: 15px;
+        font-weight: 500;
+        line-height: 1.27;
+        letter-spacing: -0.018em;
+        text-align: left;
+        gap: 13px;
+        border-radius: 15px;
+        width: 100%;
+        padding: 9px 11px;
+      }
+      #places button[data-current],
+      #places button:hover,
       aside a:hover {
-        background: #ffffff20;
+        background: #ffffff75;
       }
-      aside p {
-        font-size: 13px;
-        line-height: 1.65;
-        padding: 10px;
+      #places button[data-current] {
+        box-shadow: inset 0 0 0 1px #ffffff55;
       }
-      #credits {
-        font-size: 11px;
-        opacity: 0.82;
+      .room-no {
+        font-size: 12px;
+        font-weight: 550;
+        letter-spacing: -0.01em;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 29px;
+        height: 29px;
+        border-radius: 10px;
+        background: #ffffff61;
+        color: #39393e;
+        box-shadow: inset 0 0.75px 0 #ffffff70;
+        font-variant-numeric: tabular-nums;
+      }
+      .place-name em {
+        display: block;
+        font-weight: 450;
+        font-size: 12px;
+        font-style: normal;
+        opacity: 0.72;
+        margin-top: 2px;
+      }
+      #places button[data-current] .room-no {
+        background: #ffffffeb;
+        color: #17171a;
+      }
+      #instructions p {
+        line-height: 1.5;
+        font-size: 14px;
+        padding: 8px 10px;
       }
       #credits a {
-        display: inline;
         font: inherit;
+        display: inline;
         padding: 0;
         text-decoration: underline;
       }
-      #tip {
-        z-index: 3;
-        padding: 9px 14px;
-        pointer-events: none;
-        border-radius: 8px;
-        max-width: 290px;
+      #instructions #credits {
+        font-size: 12px;
+      }
+      #resources {
+        padding-bottom: 10px;
+      }
+      #versions {
+        top: 94px;
+        right: 3%;
+        max-width: 94%;
         font-size: 14px;
+      }
+      #versions button {
+        white-space: nowrap;
+      }
+      #sheet {
+        flex: none;
+        white-space: nowrap;
+        padding: 10px;
+        font-weight: 550;
+      }
+      #smallChoice {
+        display: none;
+      }
+      #choices button {
+        min-width: 36px;
+        padding: 10px;
+      }
+      #choices {
+        gap: 2px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      #addArt {
+        flex-shrink: 0;
+        gap: 6px;
+      }
+      #addArt svg {
+        width: 16px;
+        height: 16px;
+      }
+      #removeArt {
+        flex: none;
+        margin-right: 5px;
+      }
+      #artNote {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 7px);
+        color: #fff;
+        text-shadow: 0 1px 6px #000;
+        font-size: 12px;
+        text-align: right;
       }
       #loading {
         inset: 0;
         z-index: 7;
-        background: #17291f;
+        background: #1c1c1e;
         display: grid;
         align-content: center;
         justify-content: center;
         text-align: center;
         padding: 25px;
-        font: 25px Georgia;
+      }
+      #loading small {
+        font-size: 26px;
+        letter-spacing: -0.04em;
+      }
+      #message {
+        font-size: 15px;
+        opacity: 0.8;
+        margin-top: 9px;
       }
       #loading a {
-        font: 15px system-ui;
+        margin-top: 18px;
         text-decoration: underline;
-        margin-top: 25px;
       }
-      [hidden] {
-        display: none !important;
-      }
-      @media (max-width: 810px) and (orientation: portrait) {
-        .tools {
-          top: 82px;
-          transform: none;
-          grid-auto-flow: column;
-        }
-      }
-      @media (max-width: 810px) {
+      @media (max-width: 940px) {
         header {
-          top: 15px;
-          align-items: flex-start;
-        }
-        .brand {
-          max-width: 195px;
+          top: max(16px, env(safe-area-inset-top));
         }
         .brand svg {
           width: 32px;
+          height: 32px;
+        }
+        .brand {
+          gap: 6px;
         }
         header nav button span,
-        .tools .wide,
         .mode span {
           display: none;
         }
         #menu,
+        #photos,
         #home {
-          padding: 13px;
+          padding: 12px;
+          height: 43px;
         }
-        .glass button {
+        .mode button,
+        .tools button {
           padding: 10px;
         }
         footer {
           flex-direction: column;
           align-items: start;
-          bottom: 18px;
+          bottom: max(18px, env(safe-area-inset-bottom));
+          gap: 14px;
         }
-        footer nav {
+        footer > nav {
           width: 100%;
           justify-content: space-between;
         }
         #play {
-          padding: 13px 16px;
+          padding: 0 16px;
           white-space: nowrap;
+        }
+        .mode {
+          flex: 1;
+          max-width: 235px;
         }
         .mode button {
           flex: 1;
         }
-        footer nav {
-          gap: 6px;
-        }
-        footer .mode {
-          width: auto;
-          flex: 1;
-        }
         h1 {
-          max-width: 88vw;
+          max-width: 91vw;
         }
         #hint {
           font-size: 12px;
@@ -382,13 +534,53 @@
         #tip {
           display: none;
         }
-        body:after {
-          background: linear-gradient(
-            #0c1c18b0,
-            transparent 24%,
-            transparent 58%,
-            #0b1715da
-          );
+        #addArt span,
+        #choices {
+          display: none;
+        }
+        #smallChoice {
+          display: block;
+          min-width: 0;
+          width: min(43vw, 220px);
+          font: inherit;
+          color: inherit;
+          font-weight: 550;
+          border: 0;
+          border-radius: 24px;
+          background-color: #fffffff0;
+          padding: 10px 9px;
+        }
+        .brand {
+          font-size: 17px;
+        }
+        header nav {
+          gap: 5px;
+        }
+        #versions {
+          top: 76px;
+        }
+        aside {
+          top: 10px;
+          right: 10px;
+          bottom: 10px;
+          width: min(398px, calc(100% - 20px));
+          padding: 16px 11px;
+        }
+      }
+      @media (max-width: 940px) and (orientation: portrait) {
+        .tools {
+          top: 76px;
+          transform: none;
+          grid-auto-flow: column;
+        }
+        body:has(#versions:not([hidden])) .tools {
+          top: 150px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
         }
       }
     </style>
@@ -411,6 +603,17 @@
         >Eye of Anagkazo
       </div>
       <nav>
+        <button
+          id="photos"
+          class="glass"
+          title="View design photographs"
+          aria-label="Design photographs"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+            <circle cx="12" cy="13" r="4" /></svg
+          ><span>Photos</span>
+        </button>
         <button
           id="home"
           title="Return to aerial overview"
@@ -450,11 +653,42 @@
         </svg>
       </button>
     </div>
+    <div id="versions" role="group" aria-label="Facade designs" hidden>
+      <div id="choices"></div>
+      <select id="smallChoice" aria-label="Facade version"></select>
+      <a id="sheet" hidden target="_blank" rel="noopener">Day &amp; night</a>
+      <button
+        id="addArt"
+        aria-label="Add design"
+        title="Preview wall artwork on this device"
+      >
+        <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></svg
+        ><span>Add design</span>
+      </button>
+      <input
+        type="file"
+        id="artInput"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        hidden
+      />
+      <button
+        id="removeArt"
+        hidden
+        aria-label="Remove this local design"
+        title="Remove this local design"
+      >
+        <svg viewBox="0 0 24 24">
+          <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7" />
+        </svg>
+      </button>
+      <span id="artNote" role="status"></span>
+    </div>
     <footer>
       <div>
         <small id="eyebrow">Steps to the Anointing</small>
         <h1 id="name">Open courtyard</h1>
-        <p id="hint">↑ ↓ Walk · ← → Turn · Drag to look · F to visit</p>
+        <p id="hint">Drag to look around · Use arrow keys to walk and turn</p>
       </div>
       <nav>
         <nav class="glass mode">
@@ -507,10 +741,6 @@
           <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg>
         </button>
       </div>
-      <a href="mockups.html">Room mockups ↗</a>
-      <a hidden id="compareWall" href="?visit=24&amp;wall=1"
-        >Preview the entrance wall</a
-      >
       <div id="places"></div>
       <div id="instructions" hidden>
         <small>Explore</small>
@@ -525,11 +755,11 @@
           you.
         </p>
         <p>
-          In Walk or Fly, use ↑ and ↓ to move and ← and → to turn. Hold ↑ with
-          either turn key to steer. W and S move forward and back, A and D step
-          sideways. Hold Shift to move faster. In Walk, drag to look around.
-          Press F to visit the building in the crosshair, or V to hide the
-          crosshair.
+          Use the up and down keys to move and left and right to turn. Hold
+          forward with either turn key to steer. W and S move forward and back,
+          A and D step sideways. Hold Shift to move faster. In Walk, drag to
+          look around. Press F to visit the building in the crosshair, or V to
+          hide the crosshair.
         </p>
         <p>
           Scroll back, pinch or hold − for a wider view. Reverse the gesture to
@@ -539,6 +769,13 @@
           Press Space to start or pause the tour. Drag to take control. Press H
           to return to the aerial view. Press P to hide or show the controls for
           a presentation. Escape brings them back.
+        </p>
+        <small>Compare designs</small>
+        <p>
+          Visit Steps to God’s Presence Library and choose Add design. Use a
+          transparent PNG laid out for the full 19 × 7.82 m frontage. The doors
+          and raised borders stay clear. Files and the last selection are saved
+          in this browser only.
         </p>
         <small>About this model</small>
         <p>
@@ -557,12 +794,22 @@
           <a href="https://polyhaven.com/">Poly Haven</a>.
         </p>
       </div>
-      <small>Review</small
-      ><a href="Campus flythrough.mp4" target="_blank">Watch the flythrough ↗</a
-      ><a href="AI finish study.png" target="_blank">AI finish study ↗</a
-      ><a href="stills.html" target="_blank">Original layout studies ↗</a
-      ><a href="Numbered site plan.png" target="_blank">Numbered site plan ↗</a
-      ><a href="daylight2.jpg" target="_blank">Blender daylight render ↗</a>
+      <div id="resources">
+        <small>Design studies</small>
+        <a href="photos.html">All design photographs</a>
+        <a href="photos.html#presence">Steps to God’s Presence · 10 options</a>
+        <a href="photos.html#scripture">Scripture studies</a>
+        <a href="mockups.html">Room mockups</a>
+        <a hidden id="compareWall" href="?visit=24&amp;wall=1"
+          >Preview the entrance wall</a
+        >
+        <small>More</small
+        ><a href="Campus flythrough.mp4" target="_blank">Watch the flythrough</a
+        ><a href="AI finish study.png" target="_blank">AI finish study</a
+        ><a href="stills.html" target="_blank">Original layout studies</a
+        ><a href="Numbered site plan.png" target="_blank">Numbered site plan</a
+        ><a href="daylight2.jpg" target="_blank">Blender daylight render</a>
+      </div>
     </aside>
     <div id="tip" hidden></div>
     <div id="loading">
@@ -570,8 +817,9 @@
       <div id="message">Preparing the 3D campus…</div>
       <a href="stills.html" hidden>Open layout images</a>
     </div>
-    <script src="world.js?v=dc81a0c91f"></script>
-    <script src="gl.js?v=24a477c443"></script>
-    <script src="tour.js?v=76c436865f"></script>
+    <script src="world.js?v=6caa0051c0"></script>
+    <script src="gl.js?v=a96dedd723"></script>
+    <script src="designs.js?v=6ed59aca8b"></script>
+    <script src="tour.js?v=adeb8efe52"></script>
   </body>
 </html>

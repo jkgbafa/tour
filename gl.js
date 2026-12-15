@@ -65,6 +65,7 @@ async function renderer(canvas) {
  uniform highp sampler2D ambientMap;
  uniform sampler2D courtyard;
  uniform vec2 viewportSize;
+ uniform float mirrorY;
  uniform sampler2D sand,walnut,plasterN;
  out vec4 outputColor;
  float shadowFilter(highp sampler2DShadow map, vec3 q, float size){
@@ -88,6 +89,28 @@ async function renderer(canvas) {
  void main(){
    if(pass==1||pass==3)return;
    if(pass==4 && p.z<.04)discard;
+   if(pass==5 && (p.y-mirrorY)*(eye.y-mirrorY)>=0.)discard;
+   if(pass==6){
+     // Only the near surface of the sealed pane contributes a reflection.
+     vec3 ray=normalize(eye-p);
+     if(abs(normal.y)<.9 || dot(ray,normal)<0.) discard;
+     float fresnel=pow(1.-abs(ray.y),4.);
+     vec3 reflection=textureLod(courtyard,gl_FragCoord.xy/viewportSize,0.28).rgb;
+     if(abs(p.y-mirrorY)>.1)reflection=vec3(.64,.77,.85);
+     float outside=step(0.,(eye.y-p.y)*(p.y>20.?-1.:1.));
+     vec3 tint=vec3(.57,.71,.77);
+     float light=mix(.19,.42,outside);
+     outputColor=vec4(mix(tint,reflection,.82),light+.4*fresnel);
+     return;
+   }
+   // The reference sheets use the east elevation. Their separate UV islands
+   // preserve the physical door recess and exclude every other view on the sheet.
+   if(pass==7){
+      vec4 art=texture(courtyard,lightUV);
+      float light=lightAt(vec3(1,0,0),normalize(vec3(.74,-.52,1.)));
+      outputColor=vec4(art.rgb*(.77+.23*light),art.a);
+      return;
+   }
    if(pass==2){
      float depth=round(min(65535.,256./gl_FragCoord.w));
      outputColor=vec4(float(id),floor(depth/256.),mod(depth,256.),255.)/255.;
@@ -171,7 +194,7 @@ async function renderer(canvas) {
    c=pow(max(c,vec3(0)),vec3(2.2))*(ambient+vec3(1.43,1.22,1.06)*sun*diffuse*(.74+.26*ao));
    float grazing=pow(1.-clamp(dot(n,normalize(v)),0.,1.),4.);
    c+=gloss*sun*pow(max(0.,dot(n,normalize(l+normalize(v)))),28.);
-   if(kind==5 && abs(p.z)<.01 && a.z>.95 && eye.z>.05 && eye.z<12.){
+   if(pass==0 && kind==5 && abs(p.z)<.01 && a.z>.95 && eye.z>.05 && eye.z<12.){
      vec2 uv=gl_FragCoord.xy/viewportSize;
      vec3 reflection=textureLod(courtyard,uv+n.xy*.12,3.1+1.6*grazing).rgb;
      float sheen=(.04+.19*grazing)*(1.-smoothstep(6.,12.,eye.z));
@@ -457,10 +480,16 @@ async function renderer(canvas) {
   gl.bindTexture(gl.TEXTURE_2D, panorama);
   gl.useProgram(model);
   set(model, "courtyard", skyUnit);
-  function reflectCourt({ pos, forward, right, up, angle }, aspect) {
+  function reflectCourt(
+    { pos, forward, right, up, angle },
+    aspect,
+    wall = null,
+  ) {
     gl.useProgram(model);
     gl.bindFramebuffer(gl.FRAMEBUFFER, reflection);
     gl.viewport(0, 0, 384, 256);
+    gl.activeTexture(gl.TEXTURE0 + skyUnit);
+    gl.bindTexture(gl.TEXTURE_2D, panorama);
     gl.clearColor(0.78, 0.83, 0.89, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.clearColor(0, 0, 0, 0);
@@ -470,17 +499,77 @@ async function renderer(canvas) {
       right,
       up,
     }))
-      gl.uniform3f(loc(model, key), x, y, -z);
+      if (wall === null) gl.uniform3f(loc(model, key), x, y, -z);
+      else
+        gl.uniform3f(loc(model, key), x, (key === "eye" ? 2 * wall : 0) - y, z);
+    if (wall !== null) gl.uniform1f(loc(model, "mirrorY"), wall);
     gl.uniform2f(loc(model, "aperture"), angle * aspect, angle);
-    set(model, "pass", 4);
+    set(model, "pass", wall === null ? 4 : 5);
     draws[0]();
     draws[1]();
+    if (wall !== null) {
+      gl.useProgram(sky);
+      for (const [k, [x, y, z]] of Object.entries({ forward, right, up }))
+        gl.uniform3f(loc(sky, k), x, -y, z);
+      gl.uniform2f(loc(sky, "aperture"), angle * aspect, angle);
+      gl.bindVertexArray(null);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.activeTexture(gl.TEXTURE0 + skyUnit);
     gl.bindTexture(gl.TEXTURE_2D, clayMap);
     gl.generateMipmap(gl.TEXTURE_2D);
   }
-  let last;
+  let last,
+    artTexture = null;
+  const panel = gl.createVertexArray();
+  gl.bindVertexArray(panel);
+  const panelBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, panelBuffer);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(6);
+  gl.vertexAttribPointer(6, 2, gl.FLOAT, false, 20, 12);
+  let panelCount = 0;
+  function setArtwork(bitmap, faces) {
+    if (artTexture) gl.deleteTexture(artTexture);
+    artTexture = null;
+    if (!bitmap) return;
+    // Transparent user artwork fills the same wall at the native door position.
+    if (!faces) {
+      faces = [];
+      for (const [a, b, z] of [
+        [-33, -22.548, 0.64],
+        [-22.548, -21.452, 2.94],
+        [-21.452, -11, 0.64],
+      ])
+        for (const [y, h] of [
+          [a, z],
+          [b, z],
+          [b, 8.46],
+          [a, 8.46],
+        ])
+          faces.push([55.132, y, h, (y + 33) / 22, (8.46 - h) / 7.82]);
+    }
+    const vertices = [];
+    for (let i = 0; i < faces.length; i += 4) {
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const [x, y, z, u, v] = faces[i + k];
+        vertices.push(x, y, z, u - 0.5, v - 0.5);
+      }
+    }
+    panelCount = vertices.length / 5;
+    gl.bindBuffer(gl.ARRAY_BUFFER, panelBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    gl.activeTexture(gl.TEXTURE0 + skyUnit);
+    artTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, artTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+      gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, panorama);
+  }
   function draw(cam, pick) {
     if (!pick) last = cam;
     const { pos, forward, up, right, angle } = cam;
@@ -510,13 +599,53 @@ async function renderer(canvas) {
         gl.uniform2f(loc(pr, "viewportSize"), w, h);
         set(pr, "pass", pick ? 2 : 0);
         draws.forEach((d, i) => {
-          if (!pick || i < 2) d();
+          if (i !== world.glassBatch && (!pick || i < 2)) d();
         });
       } else {
         if (reflect) gl.bindTexture(gl.TEXTURE_2D, panorama);
         gl.bindVertexArray(null);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
+    }
+    if (!pick && (world.glassBatch !== undefined || artTexture)) {
+      // Reuse the reflection attachment and texture unit after the clay pass.
+      const hasGlass = world.glassBatch !== undefined && pos[2] < 40;
+      if (hasGlass) {
+        const wall = forward[1] < 0 ? -0.155 : 40.05;
+        reflectCourt(cam, w / h, wall);
+        gl.viewport(0, 0, w, h);
+      }
+      gl.useProgram(model);
+      for (const [key, value] of Object.entries({
+        forward,
+        right,
+        up,
+        eye: pos,
+      }))
+        gl.uniform3fv(loc(model, key), value);
+      gl.activeTexture(gl.TEXTURE0 + skyUnit);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(
+        gl.SRC_ALPHA,
+        gl.ONE_MINUS_SRC_ALPHA,
+        gl.ONE,
+        gl.ONE_MINUS_SRC_ALPHA,
+      );
+      gl.depthMask(false);
+      if (artTexture) {
+        gl.bindTexture(gl.TEXTURE_2D, artTexture);
+        set(model, "pass", 7);
+        gl.bindVertexArray(panel);
+        gl.drawArrays(gl.TRIANGLES, 0, panelCount);
+      }
+      if (hasGlass) {
+        gl.bindTexture(gl.TEXTURE_2D, clayMap);
+        set(model, "pass", 6);
+        draws[world.glassBatch]();
+      }
+      gl.bindTexture(gl.TEXTURE_2D, panorama);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
     }
     if (pick) {
       const pixel = new Uint8Array(4);
@@ -528,6 +657,7 @@ async function renderer(canvas) {
   }
   return {
     draw,
+    setArtwork,
     pick: (x, y) => draw(last, [x, y]).id,
     focusDistance: (cam) =>
       draw(cam, [innerWidth / 2, innerHeight / 2]).distance,
