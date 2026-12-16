@@ -465,6 +465,7 @@ function label(s) {
   $("eyebrow").textContent = s.group;
   if (lastStop === 15 && s.id !== 15 && location.protocol.startsWith("http")) {
     const url = new URL(location.href);
+    url.searchParams.delete("angle");
     url.searchParams.delete("design");
     url.searchParams.delete("visit");
     history.replaceState(null, "", url);
@@ -490,7 +491,7 @@ function label(s) {
             ][s.id - 20];
   $("photos").onclick = () =>
     (location.href =
-      "photos.html?v=lightmap#" +
+      "photos.html?v=gallery3#" +
       (s.id === 15
         ? $("versions").hidden
           ? "all"
@@ -1314,10 +1315,12 @@ window.onresize = () => {
   }
   dirty = true;
 };
+const museum=museumVisit();
 let before = 0;
 function frame(time) {
   const dt = Math.min((time - before) / 1000, 0.095);
   before = time;
+  if(museum.inside){museum.tick(dt);requestAnimationFrame(frame);return}
   const down = (a, b) => Number(keys.has(a) || keys.has(b));
   if (flight && !paused && moveLeg(flight, dt)) {
     const { dest, landing, rejoin } = flight;
@@ -1325,7 +1328,7 @@ function frame(time) {
     if (rejoin) continueTour();
     else if (landing) modeTo("walk");
     else if (!touring) arrive(dest);
-    else delay = tour[tourIndex - 1]?.id === 0 ? 0.12 : 1.02;
+    else delay = tour[tourIndex - 1]?.id === 0 ? 0.12 : museumRooms[lastStop] ? 3.6 : 1.02;
   }
   if (touring && !paused && !flight && (delay -= dt) <= 0) nextLeg();
   if (hold) zoom(hold * dt * 1.08);
@@ -1399,6 +1402,7 @@ function frame(time) {
     gpu.draw(view);
     dirty = false;
   }
+  museum.prompt();
   if (hover && time - lastPick > 95 && !mouse) {
     const [x, y] = hover,
       id = gpu.pick(x, y);
@@ -1425,8 +1429,14 @@ renderer(canvas)
     lens = viewLens(s.view);
     label(s);
     arrive(s.id);
+    if (start === 15 && new URLSearchParams(location.search).get("angle") === "corner") {
+      modeTo("fly");
+      camera=look([31.67,-41.8,4.45],[41.5,-28.8,4.55]);
+      lens=Math.max(1.16,1.72*innerHeight/innerWidth);
+    }
     frame(performance.now());
     $("loading").hidden = true;
+    if(new URLSearchParams(location.search).get('inside')==='1')museum.enter(start);
   })
   .catch((e) => {
     console.error(e);

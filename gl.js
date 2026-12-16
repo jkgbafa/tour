@@ -222,7 +222,8 @@ async function renderer(canvas) {
    if(dot(n,v)<0.)n=-n;
    vec3 a=abs(n); vec2 st=a.z>.64?p.xy:(a.x>a.y?p.yz:p.xz);
    vec3 c=albedo;
-   float ao=texture(ambientMap,lightUV/vec2(textureSize(ambientMap,0))).r;
+   vec3 chart=texture(ambientMap,lightUV/vec2(textureSize(ambientMap,0))).rgb;
+   float ao=chart.r;
    vec3 tangent=a.z>.64||a.x<a.y ? vec3(1,0,0) : vec3(0,1,0);
    vec3 vertical=a.z>.64 ? vec3(0,1,0) : vec3(0,0,1);
    float gloss=.0;
@@ -343,6 +344,15 @@ async function renderer(canvas) {
      if(kind==33)lit+=vec3(.23,.182,.128);
      if(kind==50)lit+=vec3(7.,3.7,1.3);
    }
+   if(kind<25 && lightUV.x+lightUV.y>1.1 && chart.g+chart.b>.008){
+      // Diffuse radiance from the architectural charts. Keep the sharp sun map
+      // at full resolution and use the measured colour spill for contact light.
+      vec2 m=chart.gb*chart.gb;
+      vec2 bounce=vec2(1.,.22)*m/max(vec2(.03),1.-m);
+      vec3 fill=mix(vec3(1.09,.89,.69),vec3(.84,.96,1.18),.5+.5*n.z);
+      daylight=mix(daylight,fill*min(2.4,bounce.x)*(1.+.22*dot(n-normal,l)),.43);
+      lit=mix(lit,vec3(1.38,.82,.41)*min(2.8,bounce.y)+vec3(.018,.037,.089)*ao,.57);
+   }
    vec3 energy=mix(daylight,lit,night);
    if(hasIrradiance==1 && p.x>36. && p.x<55.){
      float u=p.x-35.5;
@@ -363,6 +373,7 @@ async function renderer(canvas) {
    if(kind==47 || kind==48 || kind==52)energy*=1.32;
    if(kind==46)energy*=mix(.97,1.31,night);
    c=pow(max(c,vec3(.0)),vec3(2.2))*energy+glint*ao;
+   if(kind==53 || kind==54)c+=night*vec3(4.25,3.03,1.67)*(.05+.95*smoothstep(.83,.98,max(abs(n.x),abs(n.y)))*step(.5,max(-n.x,-n.y)));
    if(kind==5 && p.x>36. && p.x<55. && p.y< -34.55 && variant>0)
      c*=.51+.49*smoothstep(0.,.27,-34.55-p.y);
    float grazing=pow(1.-clamp(dot(n,normalize(v)),0.,1.),4.);
@@ -467,14 +478,15 @@ async function renderer(canvas) {
   const ambientTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, ambientTexture);
   const atlas = new Uint8Array(data, world.byteOffset);
+  const atlasHeight=atlas.length/(world.irradiance?4:1)/world.atlasWidth;
   gl.texImage2D(
     gl.TEXTURE_2D,
     0,
-    gl.R8,
+    world.irradiance?gl.RGBA8:gl.R8,
     world.atlasWidth,
-    atlas.length / world.atlasWidth + 1024,
+    atlasHeight + 1024,
     0,
-    gl.RED,
+    world.irradiance?gl.RGBA:gl.RED,
     gl.UNSIGNED_BYTE,
     null,
   );
@@ -484,8 +496,8 @@ async function renderer(canvas) {
     0,
     0,
     world.atlasWidth,
-    atlas.length / world.atlasWidth,
-    gl.RED,
+    atlasHeight,
+    world.irradiance?gl.RGBA:gl.RED,
     gl.UNSIGNED_BYTE,
     atlas,
   );
@@ -743,7 +755,7 @@ async function renderer(canvas) {
       gl.TEXTURE_2D,
       0,
       0,
-      atlas.length / world.atlasWidth,
+      atlasHeight,
       0,
       0,
       2048,
