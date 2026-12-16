@@ -207,14 +207,14 @@
       }
       .mode button,
       #choices button,
-      #addArt {
+      #showDesigns {
         padding: 10px 14px;
         font-size: 14px;
       }
       .mode button:hover,
       .tools button:hover,
       #choices button:hover,
-      #addArt:hover {
+      #showDesigns:hover {
         background: #ffffff65;
       }
       .mode button.on,
@@ -313,8 +313,7 @@
         letter-spacing: -0.044em;
         font-weight: 650;
       }
-      aside #close,
-      #removeArt {
+      aside #close {
         background: #fff8;
         width: 32px;
         height: 32px;
@@ -409,52 +408,92 @@
         padding-bottom: 10px;
       }
       #versions {
-        top: 94px;
-        right: 3%;
-        max-width: 94%;
-        font-size: 14px;
+        transform: translate(-50%, -50%);
+        max-width: calc(100vw - 20px);
+        width: max-content;
+        padding: 5px;
+        gap: 4px;
+        top: 110px;
+        left: 50%;
+        flex-wrap: wrap;
+        justify-content: center;
+        border: 1px solid #ffffff80;
+        background: linear-gradient(135deg, #ffffff99, #f4f4f766);
+        box-shadow:
+          var(--shine),
+          0 6px 24px #13233524;
+        backdrop-filter: blur(24px) saturate(115%);
+        -webkit-backdrop-filter: blur(24px) saturate(115%);
       }
       #versions button {
         white-space: nowrap;
       }
-      #sheet {
-        flex: none;
-        white-space: nowrap;
-        padding: 10px;
-        font-weight: 550;
+      #showDesigns {
+        gap: 8px;
+        height: 36px;
+        padding: 0 12px;
       }
-      #smallChoice {
+      #showDesigns svg {
+        width: 17px;
+        height: 17px;
+      }
+      #showDesigns[aria-expanded="true"] #selectedDesign {
         display: none;
       }
-      #choices button {
-        min-width: 36px;
-        padding: 10px;
+      #selectedDesign {
+        font-size: 12px;
+        padding: 3px 7px;
+        border-radius: 12px;
+        background: #ffffff9e;
       }
       #choices {
         gap: 2px;
-        overflow-x: auto;
+        max-width: 100%;
+        overflow: auto;
         scrollbar-width: none;
       }
-      #addArt {
-        flex-shrink: 0;
-        gap: 6px;
+      #choices button {
+        min-width: 36px;
+        min-height: 36px;
+        font-variant-numeric: tabular-nums;
+        padding: 6px 9px;
       }
-      #addArt svg {
-        width: 16px;
-        height: 16px;
+      #choices button:first-child {
+        font-size: 13px;
+        padding: 6px 12px;
       }
-      #removeArt {
-        flex: none;
-        margin-right: 5px;
-      }
-      #artNote {
-        position: absolute;
-        right: 0;
-        top: calc(100% + 7px);
-        color: #fff;
-        text-shadow: 0 1px 6px #000;
-        font-size: 12px;
-        text-align: right;
+      @media (max-width: 680px) {
+        #versions:has(#choices:not([hidden])) {
+          border-radius: 23px;
+          width: min(96vw, 400px);
+        }
+        #versions:has(#choices:not([hidden])) #showDesigns {
+          margin-right: auto;
+        }
+        #choices {
+          gap: 0;
+          justify-content: space-evenly;
+          width: 100%;
+        }
+        #choices button {
+          min-width: 0;
+          width: 9%;
+          flex: 1;
+          padding: 6px 0;
+          font-size: 13px;
+        }
+        #choices button:first-child {
+          position: absolute;
+          top: 4px;
+          right: 8px;
+          width: auto;
+          min-height: 32px;
+          padding-inline: 10px;
+          font-size: 13px;
+        }
+        #showDesigns {
+          height: 32px;
+        }
       }
       #loading {
         inset: 0;
@@ -534,31 +573,13 @@
         #tip {
           display: none;
         }
-        #addArt span,
-        #choices {
-          display: none;
-        }
-        #smallChoice {
-          display: block;
-          min-width: 0;
-          width: min(43vw, 220px);
-          font: inherit;
-          color: inherit;
-          font-weight: 550;
-          border: 0;
-          border-radius: 24px;
-          background-color: #fffffff0;
-          padding: 10px 9px;
-        }
         .brand {
           font-size: 17px;
         }
         header nav {
           gap: 5px;
         }
-        #versions {
-          top: 76px;
-        }
+
         aside {
           top: 10px;
           right: 10px;
@@ -572,9 +593,6 @@
           top: 76px;
           transform: none;
           grid-auto-flow: column;
-        }
-        body:has(#versions:not([hidden])) .tools {
-          top: 150px;
         }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -654,35 +672,13 @@
       </button>
     </div>
     <div id="versions" role="group" aria-label="Facade designs" hidden>
-      <div id="choices"></div>
-      <select id="smallChoice" aria-label="Facade version"></select>
-      <a id="sheet" hidden target="_blank" rel="noopener">Day &amp; night</a>
-      <button
-        id="addArt"
-        aria-label="Add design"
-        title="Preview wall artwork on this device"
-      >
-        <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></svg
-        ><span>Add design</span>
-      </button>
-      <input
-        type="file"
-        id="artInput"
-        accept="image/png,image/jpeg,image/webp"
-        multiple
-        hidden
-      />
-      <button
-        id="removeArt"
-        hidden
-        aria-label="Remove this local design"
-        title="Remove this local design"
-      >
-        <svg viewBox="0 0 24 24">
-          <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7" />
+      <button id="showDesigns" aria-expanded="false" aria-controls="choices">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 5h7v6H3zM14 5h7v6h-7zM3 15h7v5H3zM14 15h7v5h-7z" />
         </svg>
+        Facade options <span id="selectedDesign"></span>
       </button>
-      <span id="artNote" role="status"></span>
+      <div id="choices" hidden></div>
     </div>
     <footer>
       <div>
@@ -796,15 +792,18 @@
       </div>
       <div id="resources">
         <small>Design studies</small>
-        <a href="photos.html">All design photographs</a>
-        <a href="photos.html#presence">Steps to God’s Presence · 10 options</a>
-        <a href="photos.html#scripture">Scripture studies</a>
+        <a href="photos.html?v=front">All design photographs</a>
+        <a href="photos.html?v=front#presence"
+          >Steps to God’s Presence · 10 options</a
+        >
+        <a href="photos.html?v=front#scripture">Scripture studies</a>
         <a href="mockups.html">Room mockups</a>
         <a hidden id="compareWall" href="?visit=24&amp;wall=1"
           >Preview the entrance wall</a
         >
         <small>More</small
-        ><a href="Campus flythrough.mp4" target="_blank">Watch the flythrough</a
+        ><a href="Campus flythrough.mp4?v=front" target="_blank"
+          >Watch the flythrough</a
         ><a href="AI finish study.png" target="_blank">AI finish study</a
         ><a href="stills.html" target="_blank">Original layout studies</a
         ><a href="Numbered site plan.png" target="_blank">Numbered site plan</a
@@ -817,9 +816,9 @@
       <div id="message">Preparing the 3D campus…</div>
       <a href="stills.html" hidden>Open layout images</a>
     </div>
-    <script src="world.js?v=6caa0051c0"></script>
-    <script src="gl.js?v=a96dedd723"></script>
-    <script src="designs.js?v=6ed59aca8b"></script>
-    <script src="tour.js?v=adeb8efe52"></script>
+    <script src="world.js?v=0bc72cb207"></script>
+    <script src="gl.js?v=473b508ca4"></script>
+    <script src="designs.js?v=7a683612f6"></script>
+    <script src="tour.js?v=6e375ebf78"></script>
   </body>
 </html>

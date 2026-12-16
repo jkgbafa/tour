@@ -38,9 +38,9 @@ function home() {
 // and the terrace rail limit how far back a visitor can stand.
 function frontage(id) {
   if (id === 15) {
-    const view = look([59.48, -22, 4.65], [55, -22, 4.75]);
-    view.lift = 2.95;
-    view.fit = [11.15 / 4.32, 5.5 / 4.32];
+    const view = look([45.5, -40.46, 4.85], [45.5, -33, 5.15]);
+    view.lift = 3.15;
+    view.fit = [9.75 / 7.18, 5.86 / 7.18];
     return view;
   }
   const existing = id >= 13,
@@ -194,6 +194,8 @@ function obstacle(rect, z0, z1) {
 for (const [id, [r]] of Object.entries(world.rooms))
   obstacle(r, -5, id == 1 ? 8.1 : 7.12);
 for (const r of world.old) obstacle(r, -5, 11);
+// Keep the camera clear of the projecting reliefs, including the ark poles.
+obstacle([36, -33.44, 55, -33], 0.5, 8.18);
 for (const r of world.towers) obstacle(r, -5, 22.65);
 if (showScreen) obstacle([26.38, 4.96, 26.73, 7.82], 0, 3.65);
 obstacle([-1, -10, 15, 0], -5, 15.2);
@@ -463,7 +465,7 @@ function label(s) {
     s.id <= 12
       ? "R" + String(s.id).padStart(2, "0") + "-A"
       : s.id <= 15
-        ? ["E01-A", "E02-A", "E03-C"][s.id - 13]
+        ? ["E01-A", "E02-A", "E03-A"][s.id - 13]
         : s.id <= 19
           ? "T0" + (s.id - 15) + "-A"
           : [
@@ -479,10 +481,12 @@ function label(s) {
             ][s.id - 20];
   $("photos").onclick = () =>
     (location.href =
-      "photos.html#" + ((s.id === 15 && $("versions").dataset.photo) || code));
+      "photos.html?v=front#" +
+      ((s.id === 15 && $("versions").dataset.photo) || code));
   for (const b of $("places").querySelectorAll("button"))
     b.toggleAttribute("data-current", Number(b.dataset.id) === s.id);
   $("versions").hidden = s.id !== 15 || touring;
+  if ($("versions").hidden) expandFacadeOptions(false);
 }
 function playLabel() {
   $("play").querySelector("span").textContent = touring
@@ -1141,6 +1145,7 @@ for (const [n, a] of [
 window.onkeydown = (e) => {
   if (e.metaKey || e.altKey || e.ctrlKey) return;
   if (e.code === "Escape") {
+    if (!$("choices").hidden) expandFacadeOptions(false);
     if (document.body.classList.contains("presenting")) {
       document.body.classList.remove("presenting");
       return;
@@ -1299,7 +1304,9 @@ function frame(time) {
       "hidden",
       !showReticle || mode === "orbit" || !!flight || touring,
     );
-    gpu.draw(basis(camera));
+    const view = basis(camera);
+    positionFacadeOptions(view);
+    gpu.draw(view);
     dirty = false;
   }
   if (hover && time - lastPick > 95 && !mouse) {
@@ -1319,9 +1326,9 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 renderer(canvas)
-  .then((r) => {
+  .then(async (r) => {
+    await facadeDesigns(r);
     gpu = r;
-    facadeDesigns(gpu);
     const start = Number(new URLSearchParams(location.search).get("visit"));
     const s = stops[start] || stops[22];
     camera = { ...s.view, pos: s.view.pos.slice() };

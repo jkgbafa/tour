@@ -43,6 +43,10 @@ async function renderer(canvas) {
      p.xy=spin*p.xy;p=p*place.w+place.xyz;if(material<22.5)normal.xy=spin*normal.xy;
    }
    albedo=color.rgb/255.;kind=int(material+.1);id=int(color.a+.1);
+   if(kind>=30){
+     // Relief vertices are in half-millimetres, relative to the front wall.
+     p=vec3(45.5,-33.,0.)+pos*.0005; id=15;
+   }
    shadow=lightSpace(p);
    if(pass==3){gl_Position=vec4((shadow.xy*86.-localCentre)/12.,shadow.z,1.);return;}
    if(pass==1){gl_Position=vec4(shadow,1.);return;}
@@ -102,14 +106,6 @@ async function renderer(canvas) {
      float light=mix(.19,.42,outside);
      outputColor=vec4(mix(tint,reflection,.82),light+.4*fresnel);
      return;
-   }
-   // The reference sheets use the east elevation. Their separate UV islands
-   // preserve the physical door recess and exclude every other view on the sheet.
-   if(pass==7){
-      vec4 art=texture(courtyard,lightUV);
-      float light=lightAt(vec3(1,0,0),normalize(vec3(.74,-.52,1.)));
-      outputColor=vec4(art.rgb*(.77+.23*light),art.a);
-      return;
    }
    if(pass==2){
      float depth=round(min(65535.,256./gl_FragCoord.w));
@@ -181,6 +177,20 @@ async function renderer(canvas) {
        float edge=abs(fract(u)-.5);
        float rib=clamp((.032+.5*px-edge)/px,0.,min(1.,.064/px));
        c*=1.-.35*mix(rib,.064,smoothstep(.35,.85,px));
+     }
+   }
+   if(kind>=30){
+     ao=.95;
+     if(kind==34 || kind==35) {
+        c*=1.+(texture(sand,st/2.8).rgb-vec3(.876,.727,.543));
+        gloss=.018;
+     } else if(kind==33)gloss=.13;
+     else {
+        vec3 r=reflect(-normalize(v),n);
+        float horizon=smoothstep(-.22,.24,r.z);
+        float shine=.52+.5*horizon+.29*pow(max(0.,r.y*-.8+r.z*.6),6.);
+        c*=shine;
+        gloss=kind==32 || kind==43?.18:.57;
      }
    }
    float sun=lightAt(normalize(normal),l);
@@ -348,6 +358,7 @@ async function renderer(canvas) {
   gl.vertexAttrib4f(4, 0, 0, 0, 0);
   gl.useProgram(model);
   gl.enable(gl.DEPTH_TEST);
+  let activeRelief = null;
   function shadowMap(D, unit, pass) {
     const fb = gl.createFramebuffer(),
       shadow = gl.createTexture();
@@ -393,6 +404,7 @@ async function renderer(canvas) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       set(model, "pass", pass);
       draws.slice(0, world.firstLeaves).forEach((draw) => draw());
+      activeRelief?.();
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, shadow);
     };
@@ -507,6 +519,7 @@ async function renderer(canvas) {
     set(model, "pass", wall === null ? 4 : 5);
     draws[0]();
     draws[1]();
+    activeRelief?.();
     if (wall !== null) {
       gl.useProgram(sky);
       for (const [k, [x, y, z]] of Object.entries({ forward, right, up }))
@@ -521,54 +534,47 @@ async function renderer(canvas) {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   let last,
-    artTexture = null;
-  const panel = gl.createVertexArray();
-  gl.bindVertexArray(panel);
-  const panelBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, panelBuffer);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
-  gl.enableVertexAttribArray(6);
-  gl.vertexAttribPointer(6, 2, gl.FLOAT, false, 20, 12);
-  let panelCount = 0;
-  function setArtwork(bitmap, faces) {
-    if (artTexture) gl.deleteTexture(artTexture);
-    artTexture = null;
-    if (!bitmap) return;
-    // Transparent user artwork fills the same wall at the native door position.
-    if (!faces) {
-      faces = [];
-      for (const [a, b, z] of [
-        [-33, -22.548, 0.64],
-        [-22.548, -21.452, 2.94],
-        [-21.452, -11, 0.64],
-      ])
-        for (const [y, h] of [
-          [a, z],
-          [b, z],
-          [b, 8.46],
-          [a, 8.46],
-        ])
-          faces.push([55.132, y, h, (y + 33) / 22, (8.46 - h) / 7.82]);
-    }
-    const vertices = [];
-    for (let i = 0; i < faces.length; i += 4) {
-      for (const k of [0, 1, 2, 0, 2, 3]) {
-        const [x, y, z, u, v] = faces[i + k];
-        vertices.push(x, y, z, u - 0.5, v - 0.5);
+    request = 0;
+  const reliefMeshes = new Map();
+  async function selectRelief(index) {
+    const ticket = ++request;
+    if (index && !reliefMeshes.has(index)) {
+      const bytes = await unpack(world.designs[index - 1].geometry);
+      if (ticket !== request) return false;
+      const header = new DataView(bytes);
+      const count = header.getUint32(0, true),
+        length = header.getUint32(4, true);
+      const offset = 8 + count * 14;
+      if (offset + length * 4 !== bytes.byteLength)
+        throw Error("Incomplete facade geometry");
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      upload(new Uint8Array(bytes, 8, count * 14));
+      for (const [id, size, type, start] of [
+        [0, 3, gl.SHORT, 0],
+        [1, 3, gl.UNSIGNED_BYTE, 6],
+        [2, 3, gl.BYTE, 10],
+        [3, 1, gl.UNSIGNED_BYTE, 9],
+      ]) {
+        gl.enableVertexAttribArray(id);
+        gl.vertexAttribPointer(id, size, type, id === 2, 14, start);
       }
+      const elements = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elements);
+      gl.bufferData(
+        gl.ELEMENT_ARRAY_BUFFER,
+        new Uint8Array(bytes, offset),
+        gl.STATIC_DRAW,
+      );
+      reliefMeshes.set(index, () => {
+        gl.bindVertexArray(vao);
+        gl.drawElements(gl.TRIANGLES, length, gl.UNSIGNED_INT, 0);
+      });
     }
-    panelCount = vertices.length / 5;
-    gl.bindBuffer(gl.ARRAY_BUFFER, panelBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
-    gl.activeTexture(gl.TEXTURE0 + skyUnit);
-    artTexture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, artTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
-      gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
-    gl.bindTexture(gl.TEXTURE_2D, panorama);
+    activeRelief = reliefMeshes.get(index);
+    tileX = tileY = undefined;
+    globalShadow();
+    return true;
   }
   function draw(cam, pick) {
     if (!pick) last = cam;
@@ -601,13 +607,14 @@ async function renderer(canvas) {
         draws.forEach((d, i) => {
           if (i !== world.glassBatch && (!pick || i < 2)) d();
         });
+        activeRelief?.();
       } else {
         if (reflect) gl.bindTexture(gl.TEXTURE_2D, panorama);
         gl.bindVertexArray(null);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     }
-    if (!pick && (world.glassBatch !== undefined || artTexture)) {
+    if (!pick && world.glassBatch !== undefined) {
       // Reuse the reflection attachment and texture unit after the clay pass.
       const hasGlass = world.glassBatch !== undefined && pos[2] < 40;
       if (hasGlass) {
@@ -632,12 +639,6 @@ async function renderer(canvas) {
         gl.ONE_MINUS_SRC_ALPHA,
       );
       gl.depthMask(false);
-      if (artTexture) {
-        gl.bindTexture(gl.TEXTURE_2D, artTexture);
-        set(model, "pass", 7);
-        gl.bindVertexArray(panel);
-        gl.drawArrays(gl.TRIANGLES, 0, panelCount);
-      }
       if (hasGlass) {
         gl.bindTexture(gl.TEXTURE_2D, clayMap);
         set(model, "pass", 6);
@@ -657,7 +658,7 @@ async function renderer(canvas) {
   }
   return {
     draw,
-    setArtwork,
+    selectRelief,
     pick: (x, y) => draw(last, [x, y]).id,
     focusDistance: (cam) =>
       draw(cam, [innerWidth / 2, innerHeight / 2]).distance,
