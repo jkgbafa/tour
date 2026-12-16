@@ -38,8 +38,8 @@ function home() {
 // and the terrace rail limit how far back a visitor can stand.
 function frontage(id) {
   if (id === 15) {
-    const view = look([45.5, -40.46, 4.35], [45.5, -33, 4.52]);
-    view.lift = 2.65;
+    const view = look([45.5, -40.46, 4.52], [45.5, -33, 4.52]);
+    view.lift = 2.82;
     view.fit = [9.75 / 7.18, 5.86 / 7.18];
     return view;
   }
@@ -490,7 +490,7 @@ function label(s) {
             ][s.id - 20];
   $("photos").onclick = () =>
     (location.href =
-      "photos.html?v=dusk#" +
+      "photos.html?v=lightmap#" +
       (s.id === 15
         ? $("versions").hidden
           ? "all"

@@ -79,7 +79,7 @@ async function renderer(canvas) {
  uniform sampler2D sand,walnut,plasterN;
  out vec4 outputColor;
  uniform float night;
- uniform int lightCount;
+ uniform int lightCount,hasIrradiance;
  uniform vec4 lamps[24];
 
  // Elevation depth of the actual selected geometry. Sample the millwork
@@ -98,6 +98,26 @@ async function renderer(canvas) {
      occluded+=smoothstep(.008,.03+.55*length(q),height);
    }
    return 1.-.051*occluded;
+ }
+ // Rendered using a neutral Cycles receiver on each actual wall and tread.
+ // These charts contain only incident illumination, with no diffuse colour.
+ // The facade draw reuses the leaf-alpha texture slot on 16-unit GPUs.
+ vec3 incoming(vec2 uv) {
+    vec2 pt=uv*vec2(.05,.0375);
+    vec3 d=textureLod(leafmask,pt,0.).rgb;
+    vec3 e=textureLod(leafmask,pt+vec2(0.,.5),0.).rgb;
+    d*=d;e*=e;
+    return .69*mix(d/max(vec3(.03),1.-d),e/max(vec3(.03),1.-e),night);
+ }
+ // A soft highlight shoulder keeps reflections luminous without clipping
+ // any one colour channel. Desaturate only the brightest light sources.
+ vec3 photograph(vec3 x){
+    x=max(vec3(.0),x);
+    float peak=max(max(x.r,x.g),x.b);
+    float k=.57;
+    float mapped=peak<k?peak:k+(1.-k)*(1.-exp(-(peak-k)/(1.-k)));
+    vec3 compressed=x*(mapped/max(.0001,peak));
+    return pow(mix(compressed,vec3(mapped),.74*smoothstep(1.12,5.2,peak)),vec3(.4545));
  }
  // Positions in metres follow the actual number of piers, arms and bays.
  vec3 illumination(vec3 n,vec3 v,float gloss){
@@ -118,10 +138,15 @@ async function renderer(canvas) {
            float travel=-f.z*d.z;
            float dist2=dot(d,d);
            float cone=smoothstep(.24,.92,(travel-.53*d.y)/sqrt(dist2*1.281));
-           float flux=f.w*(.065+cone*2.96)/(.35+dist2);
-           if(f.y>5.6 && f.z<0.)flux*=.55;
+           float flux=f.w*(.078+cone*2.35)/(.46+dist2);
+           if(f.y>5.6 && f.z<0.)flux*=.49;
            warm+=flux*(.32+max(dot(n,normalize(d)),0.));
-           color+=vec3(1.,.56,.21)*gloss*flux*4.*pow(max(0.,dot(n,normalize(normalize(d)+v))),25.);
+           vec3 halfVector=normalize(normalize(d)+v);
+           float nh=clamp(dot(n,halfVector),0.,1.);
+           float roughness=kind==39?.135:kind==31?.21:.305;
+           float a2=roughness*roughness;
+           float denom=nh*nh*(a2-1.)+1.;
+           color+=vec3(1.,.71,.41)*gloss*flux*.37*a2/(denom*denom);
            // Luminous sweep along the polished clay in front of the steps.
            if(p.z<.81)warm+=.52*f.w*exp(-1.5*d.x*d.x-.037*d.y*d.y);
         }
@@ -256,10 +281,16 @@ async function renderer(canvas) {
        c*=1.-.35*mix(rib,.064,smoothstep(.35,.85,px));
      }
    }
+   vec3 glint=vec3(0.);
    if(kind>=30){
      ao=reliefAO();
      if(kind==45){
-        c=vec3(.795,.661,.513)*(1.+(texture(sand,st/2.8).rgb-vec3(.876,.727,.543))*1.18+(texture(plaster,st/5.3).g-.69)*.84);
+        vec3 aggregate=texture(sand,st/2.8).rgb-vec3(.876,.727,.543);
+        float floatMarks=texture(plaster,st/4.78).g-.69;
+        float weather=texture(plaster,st/8.46+vec2(.47,.34)).g-.69;
+        c=vec3(.807,.701,.571)*(1.+aggregate*1.13+floatMarks*.93+weather*.58);
+        vec2 rough=texture(plasterN,st/1.04).rg-.5;
+        n=normalize(n+.20*(tangent*rough.x+vertical*rough.y));
         c*=.89+.11*smoothstep(.78,1.16,p.z);
      }else if(kind==34 || kind==35) {
         c*=1.+(texture(sand,st/2.8).rgb-vec3(.876,.727,.543));
@@ -277,7 +308,19 @@ async function renderer(canvas) {
         vec3 r=reflect(-normalize(v),n);
         float horizon=smoothstep(-.25,.22,r.z);
         float shine=.48+.62*horizon+.27*pow(max(0.,r.y*-.8+r.z*.6),6.);
-        c*=shine;
+        // A filtered panorama provides moving highlights on burnished gold.
+        vec2 env=vec2(.5-atan(r.y,r.x)/6.283185-.258,.5-asin(clamp(r.z,-1.,1.))/3.141593);
+        vec3 reflected=textureLod(foliage,env,kind==31?3.25:4.45).rgb;
+        float band=smoothstep(-.13,.28,r.z);
+        float fresnel=pow(1.-max(0.,dot(n,normalize(v))),4.);
+        vec3 surroundings=mix(vec3(.32,.173,.101),reflected*reflected,band);
+        glint=(.11+.5*fresnel)*surroundings*mix(c,vec3(1.),.32)*mix(1.,.26,night);
+        c*=shine*(.77+.31*reflected.g);
+        if(kind>=38 && kind<=40){
+          float swirls=texture(plaster,st/.79).r;
+          c*=.49+.94*swirls;
+          glint*=.7;
+        }
         if(kind==30 || kind==31 || kind==44){
            float patina=texture(stone,st/1.13).r;
            c*=.83+patina*.59;
@@ -297,10 +340,31 @@ async function renderer(canvas) {
    vec3 lit=vec3(0.);
    if(night>0.){
      lit=(vec3(.044,.076,.161)*(.63+.37*n.z)+illumination(n,normalize(v),gloss))*mix(.15,1.,ao*ao);
-     if(kind==33)lit+=vec3(.30,.22,.14);
+     if(kind==33)lit+=vec3(.23,.182,.128);
      if(kind==50)lit+=vec3(7.,3.7,1.3);
    }
-   c=pow(max(c,vec3(.0)),vec3(2.2))*mix(daylight,lit,night);
+   vec3 energy=mix(daylight,lit,night);
+   if(hasIrradiance==1 && p.x>36. && p.x<55.){
+     float u=p.x-35.5;
+     if(kind==45 && abs(p.y+33.)<.002 && normal.y<-.998 && p.z>=.8 && p.z<10.){
+       vec3 bounced=incoming(vec2(u,p.z));
+       float mineral=dot(n-normal,normalize(vec3(.5,0.,1.)));
+       energy=bounced*mix(.96,1.14,night)*clamp(1.+mineral*.63,.65,1.34);
+       energy*=mix(.8,1.,smoothstep(.80,1.12,p.z));
+     }else if(kind==46 && p.y< -33. && p.z<=.801){
+       float j=clamp(ceil(p.z/.16-.002)-1.,0.,4.);
+       float row=p.y+33.+.31*(5.-j);
+       if(normal.z>.999 && row>=0. && row<.311)
+          energy=incoming(vec2(u,10.29+j*.36+clamp(row,.016,.294)))*.93;
+       if(normal.y<-.999 && abs(row)<.002 && p.z-j*.16<.115)
+          energy=incoming(vec2(u,12.23+j*.2+clamp(p.z-j*.16,.022,.093)))*.85;
+     }
+   }
+   if(kind==47 || kind==48 || kind==52)energy*=1.32;
+   if(kind==46)energy*=mix(.97,1.31,night);
+   c=pow(max(c,vec3(.0)),vec3(2.2))*energy+glint*ao;
+   if(kind==5 && p.x>36. && p.x<55. && p.y< -34.55 && variant>0)
+     c*=.51+.49*smoothstep(0.,.27,-34.55-p.y);
    float grazing=pow(1.-clamp(dot(n,normalize(v)),0.,1.),4.);
    c+=gloss*sun*(1.-.96*night)*pow(max(0.,dot(n,normalize(l+normalize(v)))),28.);
    if(pass==0 && kind==5 && abs(p.z)<.01 && a.z>.95 && eye.z>.05 && eye.z<12.){
@@ -309,7 +373,7 @@ async function renderer(canvas) {
      float sheen=(.04+.19*grazing+night*.22)*(1.-smoothstep(6.,12.,eye.z));
      c+=ao*sheen*pow(reflection,vec3(2.2));
    }else c+=gloss*ao*grazing*mix(vec3(.46,.55,.68),vec3(.11,.095,.069),night);
-   c=pow(c/(1.+c*.32),vec3(.4545));
+   c=mix(pow(c/(1.+c*.32),vec3(.4545)),photograph(c*.89),kind>=30?.86:.23);
    float fog=1.-exp(-pow(length(v)*.00225,2.5));
    outputColor=vec4(mix(c,mix(vec3(.83,.857,.87),vec3(.08,.13,.226),night),fog),1.);
  }`;
@@ -370,7 +434,7 @@ async function renderer(canvas) {
     sand: "sand_plaster",
     walnut: "walnut_door",
   };
-  let panorama;
+  let panorama, leafMask, foliageTexture;
   await Promise.all(
     Object.entries(texNames).map(async ([key, name], unit) => {
       const im = new Image();
@@ -382,6 +446,8 @@ async function renderer(canvas) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       const texture = gl.createTexture();
       if (key === "panorama") panorama = texture;
+      if (key === "leafmask") leafMask = texture;
+      if (key === "foliage") foliageTexture = texture;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -521,6 +587,7 @@ async function renderer(canvas) {
       draws.slice(0, world.firstLeaves).forEach((draw) => draw());
       activeRelief?.();
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, shadow);
     };
   }
@@ -684,18 +751,117 @@ async function renderer(canvas) {
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
+  // Diffusion around luminous highlights, sampled from this camera frame.
+  // This pass only runs at night. Leave depth, UI and object picking untouched.
+  const lensPass = program(
+    `#version 300 es
+     out vec2 uv;
+     void main(){
+       uv=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);
+       gl_Position=vec4(2.*uv-1.,0.,1.);
+     }`,
+    `#version 300 es
+     precision highp float;
+     in vec2 uv;
+     uniform sampler2D exposure;
+     uniform float amount;
+     out vec4 pixel;
+     void main(){
+       vec3 c=textureLod(exposure,uv,0.).rgb;
+       vec3 halo=textureLod(exposure,uv,3.15).rgb;
+       vec3 wide=textureLod(exposure,uv,4.8).rgb;
+       vec3 scatter=.27*max(halo-.52,0.)+.15*max(wide-.42,0.);
+       vec2 radius=uv*2.-1.;
+       float falloff=dot(radius,radius);
+       vec3 light=c*(1.-.045*falloff)+scatter*(1.-.75*c);
+       light=mix(light,wide,.018);
+       pixel=vec4(mix(c,light,amount),1.);
+     }`,
+  );
+  const frameTexture = gl.createTexture();
+  let nightValue = 0,
+    frameWidth = 0,
+    frameHeight = 0;
+  function diffuseHighlights(w, h) {
+    gl.activeTexture(gl.TEXTURE0 + skyUnit);
+    gl.bindTexture(gl.TEXTURE_2D, frameTexture);
+    if (w !== frameWidth || h !== frameHeight) {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGB,
+        w,
+        h,
+        0,
+        gl.RGB,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
+      for (const edge of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+        gl.texParameteri(gl.TEXTURE_2D, edge, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        gl.LINEAR_MIPMAP_LINEAR,
+      );
+      frameWidth = w;
+      frameHeight = h;
+    }
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.useProgram(lensPass);
+    set(lensPass, "exposure", skyUnit);
+    gl.uniform1f(loc(lensPass, "amount"), nightValue);
+    gl.bindVertexArray(null);
+    gl.disable(gl.DEPTH_TEST);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindTexture(gl.TEXTURE_2D, panorama);
+  }
   function lighting(value) {
+    nightValue = value;
     for (const pr of [sky, model]) {
       gl.useProgram(pr);
       gl.uniform1f(loc(pr, "night"), value);
     }
   }
   const reliefMeshes = new Map();
+  const lightTexture = gl.createTexture();
+  const maskUnit = gl.TEXTURE0 + Object.keys(texNames).indexOf("leafmask");
+  const envUnit = gl.TEXTURE0 + Object.keys(texNames).indexOf("foliage");
+  async function illuminationMap(design) {
+    if (!design?.light) return null;
+    const img = new Image();
+    img.src =
+      window.bundledTextures?.[design.light] ||
+      "textures/" + design.light + ".jpg?v=" + design.revision;
+    try {
+      await img.decode();
+      return img;
+    } catch {
+      return null;
+    }
+  }
+  async function loadGeometry(design) {
+    if (design.geometry) return unpack(design.geometry);
+    const file = await fetch(design.mesh);
+    if (!file.ok)
+      throw Error(
+        "Could not load the facade. Check your connection and try again.",
+      );
+    return new Response(
+      file.body.pipeThrough(new DecompressionStream("gzip")),
+    ).arrayBuffer();
+  }
   async function selectRelief(index) {
     const ticket = ++request;
+    const design = world.designs[index - 1];
+    const [light, bytes] = await Promise.all([
+      illuminationMap(design),
+      index && !reliefMeshes.has(index) ? loadGeometry(design) : null,
+    ]);
+    if (ticket !== request) return false;
     if (index && !reliefMeshes.has(index)) {
-      const bytes = await unpack(world.designs[index - 1].geometry);
-      if (ticket !== request) return false;
       const header = new DataView(bytes);
       const count = header.getUint32(0, true),
         length = header.getUint32(4, true);
@@ -726,9 +892,37 @@ async function renderer(canvas) {
         gl.drawElements(gl.TRIANGLES, length, gl.UNSIGNED_INT, 0);
       });
     }
-    activeRelief = reliefMeshes.get(index);
+    if (light) {
+      gl.activeTexture(maskUnit);
+      gl.bindTexture(gl.TEXTURE_2D, lightTexture);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        light,
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.bindTexture(gl.TEXTURE_2D, leafMask);
+    }
+    const drawRelief = reliefMeshes.get(index);
+    activeRelief = index
+      ? () => {
+          gl.activeTexture(envUnit);
+          gl.bindTexture(gl.TEXTURE_2D, panorama);
+          gl.activeTexture(maskUnit);
+          if (light) gl.bindTexture(gl.TEXTURE_2D, lightTexture);
+          drawRelief();
+          if (light) gl.bindTexture(gl.TEXTURE_2D, leafMask);
+          gl.activeTexture(envUnit);
+          gl.bindTexture(gl.TEXTURE_2D, foliageTexture);
+          gl.activeTexture(gl.TEXTURE0 + skyUnit);
+        }
+      : null;
     gl.useProgram(model);
     set(model, "variant", index);
+    set(model, "hasIrradiance", light ? 1 : 0);
     const lamps = world.designs[index - 1]?.lights || [];
     set(model, "lightCount", lamps.length);
     if (index) {
@@ -812,6 +1006,7 @@ async function renderer(canvas) {
       gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
+    if (!pick && nightValue > 0) diffuseHighlights(w, h);
     if (pick) {
       const pixel = new Uint8Array(4);
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);

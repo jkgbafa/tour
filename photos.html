@@ -47,7 +47,7 @@ dialog a:hover,dialog button:hover{background:#ffffff32}
 @media(max-width:680px){header{padding:15px 4%}header a:first-child{font-size:17px}.pill,nav a,dialog a,dialog button{font-size:13px;padding:10px 12px}h1{margin-top:34px}
 .row{padding:10px 4%}.actions{gap:6px}#grid{gap:17px}.caption{padding:12px 15px 16px}.row:last-child{padding-bottom:max(18px,env(safe-area-inset-bottom))}}
 </style>
-<header><a href="index.html">Eye of Anagkazo</a><a class="pill" href="photos.zip?v=dusk" download>Download labelled set</a></header>
+<header><a href="index.html">Eye of Anagkazo</a><a class="pill" href="photos.zip?v=lightmap" download>Download labelled set</a></header>
 <main>
 <h1>Design photographs</h1>
 <p id="intro"></p>
@@ -69,7 +69,7 @@ const el=id=>document.getElementById(id),dialog=document.querySelector("dialog")
 const groups={all:"All views",presence:"Steps to God’s Presence",rooms:"12 rooms",stairs:"Stair hall",towers:"Towers & gate",buildings:"Existing buildings",court:"Courtyard & aerials",scripture:"Scripture"};
 const group=s=>({R:"rooms",E:"buildings",P:"presence",V:"scripture",T:"towers",S:s.code[2]<4?"stairs":"court"})[s.code[0]];
 let current="all",list=[],focusShot,blank=false;
-const file=s=>"photographs/"+s.code+".jpg"+(s.design?"?v=dusk":"");
+const file=s=>"photographs/"+s.code+".jpg"+(s.design?"?v=lightmap":"");
 const find=key=>shots.find(s=>s.code===key);
 el("intro").textContent=shots.length+" Blender renders · Wall studies and design options. Dimensions are approximate.";
 for(const [id,text] of Object.entries(groups)){
@@ -91,7 +91,7 @@ function refresh(key){
   for(const s of list){
     const card=document.createElement("a");card.href="#"+s.code;
     card.innerHTML='<img loading="lazy"><div class="caption"><span></span><div><strong></strong><p></p></div></div>';
-    const img=card.firstChild;img.alt=s.name+" · "+s.title;img.onerror=()=>{img.onerror=null;img.src=file(s)};img.src="photographs/thumb/"+s.code+".jpg?v=dusk";
+    const img=card.firstChild;img.alt=s.name+" · "+s.title;img.onerror=()=>{img.onerror=null;img.src=file(s)};img.src="photographs/thumb/"+s.code+".jpg?v=lightmap";
     card.querySelector("span").textContent=s.code;
     card.querySelector("strong").textContent=s.name;
     card.querySelector("p").textContent=s.title;
@@ -109,7 +109,7 @@ function show(s){
     a.target="_blank";a.rel="noopener";a.textContent="Read verse";el("details").append(" · ",a);
   }
   el("count").textContent=(list.indexOf(s)+1)+" / "+list.length;
-  el("visit").href="index.html?v=dusk&visit="+shot.visit+(shot.visit===15?"&design="+(shot.design||0)+"&time="+(shot.code.endsWith("-B")?"night":"day"):"");
+  el("visit").href="index.html?v=lightmap&visit="+shot.visit+(shot.visit===15?"&design="+(shot.design||0)+"&time="+(shot.code.endsWith("-B")?"night":"day"):"");
   el("sheet").hidden=!s.design;
   if(s.design)el("sheet").href="presence/"+String(s.design).padStart(2,"0")+".jpg";
   el("compare").hidden=!s.blank;
