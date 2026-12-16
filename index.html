@@ -638,6 +638,9 @@
       #roomName{font-weight:550;letter-spacing:-.02em;text-shadow:0 1px 8px black,0 1px 4px black;font-size:clamp(14px,1.3vw,21px);max-width:70%}
       #roomControls{bottom:max(20px,env(safe-area-inset-bottom));justify-content:center}
       #roomControls nav{padding:4px}
+      #roomControls{flex-wrap:wrap;gap:8px}
+      #roomControls button[aria-pressed="true"]{background:#fff9}
+      @media(max-width:640px){#roomControls{flex-direction:column-reverse}}
       #roomControls button,#leaveRoom{white-space:nowrap;padding:12px 16px;font-size:14px}
       #roomControls button:hover{background:#ffffff50}
       #roomStatus{position:absolute;left:10%;right:10%;top:45%;text-align:center}
@@ -748,7 +751,12 @@
       <canvas id="roomCanvas" tabindex="0" aria-label="Drag to look, use arrow keys or scroll to walk"></canvas>
       <div id="roomStatus" role="status"></div>
       <div id="roomHead"><button class="glass" id="leaveRoom">Exit room</button><div id="roomName"></div></div>
-      <div id="roomControls" hidden><nav class="glass"><button id="backUp">Step back</button><button id="recenter">Full view</button><button id="approach">Closer</button></nav></div>
+      <div id="roomControls" hidden><nav class="glass"><button id="backUp">Step back</button><button id="recenter">Full view</button><button id="approach">Closer</button></nav>
+        <nav class="glass" id="modelTools" hidden>
+          <button id="inspectFigure" aria-pressed="false" title="Drag to turn around the sculpture, scroll to zoom">Inspect 3D</button>
+          <button id="roomVersion">View original</button>
+        </nav>
+      </div>
     </dialog>
     <footer>
       <div>
@@ -851,7 +859,7 @@
           Centre for Historical Research into World Evangelism and Global
           Missions (CHRIWEGM). The tower heights, older campus, stair dimensions
           and landscaping are estimates. The plaster and walnut finishes use
-          AI-generated textures based on the design references. Choose Enter room at any numbered exhibit except the chapel. Drag to turn, scroll or use arrows to walk, and press Escape to exit. The proposed figures are AI-generated depth reliefs behind glass.
+          AI-generated textures based on the design references. Choose Enter room at any numbered exhibit except the chapel. Drag to turn, scroll or use arrows to walk, and press Escape to exit. In the Wilderness, choose Inspect 3D and drag to circle the sculpture. View original restores the image-based relief used in the other rooms.
         </p>
         <p id="credits">
           Surroundings ©
@@ -889,10 +897,10 @@
       <div id="message">Preparing the 3D campus…</div>
       <a href="stills.html" hidden>Open layout images</a>
     </div>
-    <script src="world.js?v=40d9e095cf"></script>
+    <script src="world.js?v=43c1b5acda"></script>
     <script src="gl.js?v=629502e7ad"></script>
     <script src="designs.js?v=43fe2274c0"></script>
-    <script src="rooms.js?v=0e78773ebf"></script>
+    <script src="rooms.js?v=c396622788"></script>
     <script src="tour.js?v=5c2f7937c0"></script>
   </body>
 </html>
