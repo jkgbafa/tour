@@ -509,11 +509,13 @@ function label(s) {
   expandFacadeOptions(false);
 }
 function playLabel() {
-  $("play").querySelector("span").textContent = touring
-    ? paused
-      ? "Resume tour"
-      : "Pause tour"
-    : "Start tour";
+  $("play").querySelector("span").textContent =
+    touring && !paused
+      ? "Pause tour"
+      : checkpoint || paused
+        ? "Resume tour"
+        : "Start tour";
+  $("restartTour").hidden = !(checkpoint || touring);
   $("play")
     .querySelector("path")
     .setAttribute(
@@ -523,6 +525,9 @@ function playLabel() {
 }
 function cancel() {
   if (flight || touring) {
+    // A detour during the return glide must not replace the original bookmark.
+    if (touring && !flight?.rejoin)
+      saveTour(structuredClone({ tourIndex, delay, camera, lens, flight }));
     flight = null;
     touring = false;
     paused = false;
@@ -679,7 +684,7 @@ function moveLeg(f, dt) {
   );
   const a = f.start,
     b = f.end;
-  lens = f.startLens + (viewLens(b) - f.startLens) * u;
+  lens = f.startLens + ((f.endLens ?? viewLens(b)) - f.startLens) * u;
   camera = {
     pos,
     yaw: a.yaw + angleDiff(a.yaw, b.yaw) * u,
@@ -763,19 +768,74 @@ tour.push(
 );
 let tourIndex = 0,
   delay = 0;
+// The exact camera path (including the opening sweep), elapsed time and
+// remaining dwell are saved independently of free navigation in this tab.
+const progressKey = "eye.tour.v1." + Number(showScreen);
+let checkpoint = null;
+try {
+  const saved = JSON.parse(sessionStorage.getItem(progressKey));
+  if (
+    saved?.tourIndex >= 1 &&
+    saved.tourIndex <= tour.length &&
+    saved.camera?.pos?.length === 3 &&
+    Number.isFinite(saved.lens)
+  )
+    checkpoint = saved;
+} catch {}
+function saveTour(value) {
+  checkpoint = value;
+  try {
+    if (value) sessionStorage.setItem(progressKey, JSON.stringify(value));
+    else sessionStorage.removeItem(progressKey);
+  } catch {}
+}
+window.addEventListener("pagehide", () => {
+  if (touring) cancel();
+});
+function tourCaption() {
+  const item = tour[tourIndex - 1];
+  const s = typeof item === "number" ? stops[item] : item;
+  label(s);
+  $("eyebrow").textContent =
+    "Tour  /  " + String(tourIndex).padStart(2, "0") + " of " + tour.length;
+  return s;
+}
+function continueTour() {
+  ({ tourIndex, delay, camera, lens, flight } = checkpoint);
+  saveTour(null);
+  dirty = true;
+}
+function rejoinTour() {
+  const saved = checkpoint;
+  tourIndex = saved.tourIndex;
+  tourCaption();
+  modeTo("fly");
+  touring = true;
+  paused = false;
+  flight = leg(saved.camera);
+  if (
+    !flight ||
+    (flight.length < 0.005 &&
+      Math.abs(angleDiff(camera.yaw, saved.camera.yaw)) < 0.005 &&
+      Math.abs(camera.pitch - saved.camera.pitch) < 0.005)
+  ) {
+    continueTour();
+    return;
+  }
+  flight.endLens = saved.lens;
+  flight.rejoin = true;
+}
 function nextLeg() {
   if (tourIndex >= tour.length) {
+    saveTour(null);
     touring = false;
     playLabel();
     arrive(28);
     return;
   }
-  const item = tour[tourIndex++],
-    s = typeof item === "number" ? stops[item] : item;
+  tourIndex++;
+  const s = tourCaption();
   if (s.id === 28) s.view = home();
-  label(s);
-  $("eyebrow").textContent =
-    "Tour  /  " + String(tourIndex).padStart(2, "0") + " of " + tour.length;
   flight = leg(s.view, true);
   if (flight && s.name === "Above the towers") {
     const a = flight.start.pos,
@@ -794,6 +854,7 @@ function play() {
   hideTip();
   resetMotion();
   if (touring) paused = !paused;
+  else if (checkpoint) rejoinTour();
   else {
     tourIndex = dist(camera.pos, home().pos) < 1 ? 1 : 0;
     touring = true;
@@ -844,6 +905,12 @@ $("compareWall").textContent = showScreen
   : "Preview the entrance wall";
 for (const id of ["walk", "fly", "orbit"]) $(id).onclick = () => switchMode(id);
 $("play").onclick = play;
+$("restartTour").onclick = () => {
+  cancel();
+  saveTour(null);
+  play();
+};
+playLabel();
 $("menu").onclick = () => panel(true);
 $("help").onclick = () => panel(true, true);
 $("close").onclick = () => panel();
@@ -1201,7 +1268,9 @@ window.onkeydown = (e) => {
   }
   if (
     e.code === "Space" &&
-    (touring || document.activeElement.tagName !== "BUTTON")
+    (touring ||
+      (checkpoint && $("panel").hidden && $("choices").hidden) ||
+      document.activeElement.tagName !== "BUTTON")
   ) {
     e.preventDefault();
     if (!e.repeat) play();
@@ -1251,9 +1320,10 @@ function frame(time) {
   before = time;
   const down = (a, b) => Number(keys.has(a) || keys.has(b));
   if (flight && !paused && moveLeg(flight, dt)) {
-    const { dest, landing } = flight;
+    const { dest, landing, rejoin } = flight;
     flight = null;
-    if (landing) modeTo("walk");
+    if (rejoin) continueTour();
+    else if (landing) modeTo("walk");
     else if (!touring) arrive(dest);
     else delay = tour[tourIndex - 1]?.id === 0 ? 0.12 : 1.02;
   }
