@@ -38,8 +38,8 @@ function home() {
 // and the terrace rail limit how far back a visitor can stand.
 function frontage(id) {
   if (id === 15) {
-    const view = look([45.5, -40.46, 4.85], [45.5, -33, 5.15]);
-    view.lift = 3.15;
+    const view = look([45.5, -40.46, 4.35], [45.5, -33, 4.52]);
+    view.lift = 2.65;
     view.fit = [9.75 / 7.18, 5.86 / 7.18];
     return view;
   }
@@ -280,6 +280,15 @@ function floorAt([x, y, z]) {
     return clamp((42 - x) * 0.4, -0.46, 0) + clamp((60 - x) * 0.435, -2.74, 0);
   for (const rect of world.old) {
     const [left, front, right, back] = rect;
+    if (
+      rect === world.old[2] &&
+      $("versions").dataset.photo?.startsWith("P") &&
+      x >= left - 1.55 &&
+      x <= right + 1.55 &&
+      y >= front - 1.55 &&
+      y <= back
+    )
+      return 0.8 * (1 - Math.max(left - x, x - right, front - y, 0) / 1.55);
     if (x >= left && x <= right && y >= front - 1.48 && y < front)
       return 0.64 * (1 - (front - y) / 1.48);
     if (
@@ -481,12 +490,23 @@ function label(s) {
             ][s.id - 20];
   $("photos").onclick = () =>
     (location.href =
-      "photos.html?v=front#" +
-      ((s.id === 15 && $("versions").dataset.photo) || code));
+      "photos.html?v=dusk#" +
+      (s.id === 15
+        ? $("versions").hidden
+          ? "all"
+          : $("versions").dataset.photo
+        : code
+      ).replace(
+        /^P(\d+)-A$/,
+        $("lighting").getAttribute("aria-pressed") === "true"
+          ? "P$1-B"
+          : "P$1-A",
+      ));
   for (const b of $("places").querySelectorAll("button"))
     b.toggleAttribute("data-current", Number(b.dataset.id) === s.id);
-  $("versions").hidden = s.id !== 15 || touring;
-  if ($("versions").hidden) expandFacadeOptions(false);
+  $("versions").hidden = true;
+  $("name").hidden = $("eyebrow").hidden = false;
+  expandFacadeOptions(false);
 }
 function playLabel() {
   $("play").querySelector("span").textContent = touring

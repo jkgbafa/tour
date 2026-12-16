@@ -534,6 +534,7 @@
           display: none;
         }
         #menu,
+        #lighting,
         #photos,
         #home {
           padding: 12px;
@@ -601,6 +602,31 @@
           transition: none !important;
         }
       }
+      #lighting[aria-pressed="true"] .moon,
+      #lighting[aria-pressed="false"] .sun {
+        display: none;
+      }
+      @media (max-width: 440px) {
+        header {
+          gap: 6px;
+        }
+        header nav #lighting,
+        header nav #menu,
+        header nav #photos,
+        header nav #home {
+          padding: 10px;
+          height: 39px;
+        }
+        .brand {
+          white-space: nowrap;
+          font-size: 16px;
+        }
+      }
+      @media (max-width: 362px) {
+        .brand svg {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -650,6 +676,26 @@
         >
           <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg
           ><span>Destinations</span>
+        </button>
+        <button
+          class="glass"
+          id="lighting"
+          title="Switch to night"
+          aria-label="Night lighting"
+          aria-pressed="false"
+        >
+          <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M20.9 14.4A9.2 9.2 0 0 1 9.6 3.1 9.15 9.15 0 1 0 20.9 14.4Z"
+            />
+          </svg>
+          <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.3" />
+            <path
+              d="M12 1v2.9m0 16.2V23M1 12h2.9m16.2 0H23M4.2 4.2l2 2m11.6 11.6 2 2M4.2 19.8l2-2M17.8 6.2l2-2"
+            />
+          </svg>
+          <span>Night</span>
         </button>
       </nav>
     </header>
@@ -768,10 +814,10 @@
         </p>
         <small>Compare designs</small>
         <p>
-          Visit Steps to God’s Presence Library and choose Add design. Use a
-          transparent PNG laid out for the full 19 × 7.82 m frontage. The doors
-          and raised borders stay clear. Files and the last selection are saved
-          in this browser only.
+          Visit Steps to God’s Presence Library and open Facade options. Choose
+          1–10 to compare designs or Original to see the earlier entrance.
+          Switch between Night and Day in the top right. This browser remembers
+          both choices.
         </p>
         <small>About this model</small>
         <p>
@@ -792,17 +838,17 @@
       </div>
       <div id="resources">
         <small>Design studies</small>
-        <a href="photos.html?v=front">All design photographs</a>
-        <a href="photos.html?v=front#presence"
+        <a href="photos.html?v=dusk">All design photographs</a>
+        <a href="photos.html?v=dusk#presence"
           >Steps to God’s Presence · 10 options</a
         >
-        <a href="photos.html?v=front#scripture">Scripture studies</a>
+        <a href="photos.html?v=dusk#scripture">Scripture studies</a>
         <a href="mockups.html">Room mockups</a>
         <a hidden id="compareWall" href="?visit=24&amp;wall=1"
           >Preview the entrance wall</a
         >
         <small>More</small
-        ><a href="Campus flythrough.mp4?v=front" target="_blank"
+        ><a href="Campus flythrough.mp4?v=dusk" target="_blank"
           >Watch the flythrough</a
         ><a href="AI finish study.png" target="_blank">AI finish study</a
         ><a href="stills.html" target="_blank">Original layout studies</a
@@ -816,9 +862,9 @@
       <div id="message">Preparing the 3D campus…</div>
       <a href="stills.html" hidden>Open layout images</a>
     </div>
-    <script src="world.js?v=0bc72cb207"></script>
-    <script src="gl.js?v=473b508ca4"></script>
-    <script src="designs.js?v=7a683612f6"></script>
-    <script src="tour.js?v=6e375ebf78"></script>
+    <script src="world.js?v=dcb695608b"></script>
+    <script src="gl.js?v=318e4fd06f"></script>
+    <script src="designs.js?v=43fe2274c0"></script>
+    <script src="tour.js?v=9959dcf85d"></script>
   </body>
 </html>
