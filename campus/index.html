@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <link rel="icon" href="data:," />
+    <title>Anagkazo · Campus in 3D</title>
+    <style>
+      :root {
+        font:
+          15px -apple-system,
+          BlinkMacSystemFont,
+          "SF Pro Text",
+          system-ui,
+          sans-serif;
+        color: white;
+        background: #242427;
+        -webkit-font-smoothing: antialiased;
+        --ink: #19191c;
+        --line: rgba(20, 20, 30, 0.1);
+        --shine:
+          inset 0 1px 0 #ffffffb0, inset 0 0 0 0.85px #ffffff85, 0 4px 18px #15151a15, 0 1px 3px #15151a10;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      body {
+        overflow: hidden;
+      }
+      [hidden],
+      body.presenting :is(header, footer, .tools, #stats),
+      body.presenting:after {
+        display: none !important;
+      }
+      canvas,
+      body:after {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:active {
+        cursor: grabbing;
+      }
+      body:after {
+        content: "";
+        pointer-events: none;
+        background: linear-gradient(#11131852, transparent 17%, transparent 72%, #10111894);
+        z-index: 1;
+      }
+      header,
+      footer,
+      .tools,
+      #loading,
+      #stats,
+      aside {
+        position: fixed;
+        z-index: 2;
+      }
+      header,
+      footer {
+        left: 3%;
+        right: 3%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        pointer-events: none;
+        gap: 18px;
+      }
+      header {
+        top: max(24px, env(safe-area-inset-top));
+      }
+      footer {
+        bottom: max(28px, env(safe-area-inset-bottom));
+        align-items: flex-end;
+      }
+      button,
+      nav {
+        pointer-events: auto;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        border: 0;
+        background: none;
+        touch-action: manipulation;
+        padding: 12px 18px;
+        border-radius: 32px;
+        font-size: 14px;
+        letter-spacing: -0.015em;
+        font-weight: 550;
+        justify-content: center;
+        transition:
+          background 0.18s,
+          transform 0.18s;
+      }
+      button:focus-visible {
+        outline: 3px solid #007aff;
+        outline-offset: 2px;
+      }
+      button:active {
+        transform: scale(0.97);
+      }
+      button,
+      nav,
+      .side,
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .brand {
+        font-size: clamp(20px, 2vw, 29px);
+        font-weight: 600;
+        letter-spacing: -0.052em;
+        text-shadow: 0 2px 14px #0005;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex-shrink: 0;
+      }
+      .brand svg {
+        width: 39px;
+        height: 39px;
+        stroke-width: 1.6;
+      }
+      body:has(#panel:not([hidden])) :is(.tools, header nav, footer nav) {
+        visibility: hidden;
+      }
+      .glass,
+      .solid,
+      aside {
+        color: var(--ink);
+        background: linear-gradient(145deg, #ffffff70, #ffffff22), rgba(244, 244, 247, 0.43);
+        -webkit-backdrop-filter: blur(28px) saturate(135%);
+        backdrop-filter: blur(28px) saturate(135%);
+        box-shadow: var(--shine);
+        border-radius: 40px;
+      }
+      .solid {
+        background: rgba(255, 255, 255, 0.88);
+      }
+      .glass:hover:not(nav, .tools),
+      .solid:hover {
+        background: #fffffff5;
+      }
+      #menu,
+      #home {
+        height: 46px;
+      }
+      .mode {
+        padding: 5px;
+        gap: 3px;
+      }
+      .mode button {
+        padding: 10px 14px;
+      }
+      .mode button:hover,
+      .tools button:hover {
+        background: #ffffff65;
+      }
+      .mode button.on {
+        background: #fffffff0;
+        box-shadow:
+          0 1px 5px #0001,
+          inset 0 1px 0 white;
+      }
+      .tools {
+        right: 3%;
+        top: 48%;
+        display: grid;
+        transform: translateY(-50%);
+        gap: 2px;
+        padding: 5px;
+      }
+      .tools button {
+        padding: 11px;
+      }
+      .tools svg {
+        width: 20px;
+        height: 20px;
+      }
+      footer > div {
+        text-shadow: 0 1px 12px #0007;
+      }
+      h1 {
+        font-size: clamp(27px, 3vw, 47px);
+        line-height: 1.08;
+        letter-spacing: -0.048em;
+        text-wrap: balance;
+        max-width: 54vw;
+        font-weight: 600;
+      }
+      small {
+        display: block;
+        font-weight: 600;
+        font-size: 13px;
+        letter-spacing: -0.01em;
+      }
+      #eyebrow {
+        margin-bottom: 7px;
+        opacity: 0.9;
+      }
+      #hint {
+        margin-top: 10px;
+        font-size: 13px;
+        opacity: 0.9;
+      }
+      aside {
+        right: 18px;
+        top: 18px;
+        bottom: 18px;
+        width: min(392px, calc(100% - 36px));
+        z-index: 5;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        border-radius: 30px;
+        padding: 18px 16px 24px;
+        background: linear-gradient(148deg, #ffffff63, #ffffff20 50%, #ffffff43), rgba(242, 243, 247, 0.59);
+        -webkit-backdrop-filter: blur(42px) saturate(115%);
+        backdrop-filter: blur(42px) saturate(115%);
+        box-shadow:
+          var(--shine),
+          0 18px 64px #11121e24;
+        animation: open 0.23s ease-out;
+      }
+      @keyframes open {
+        from {
+          opacity: 0;
+          transform: translateX(14px) scale(0.985);
+        }
+      }
+      aside::-webkit-scrollbar {
+        display: none;
+      }
+      aside .side {
+        justify-content: space-between;
+        margin: 0 2px 6px 10px;
+      }
+      aside h2 {
+        font-size: 26px;
+        letter-spacing: -0.044em;
+        font-weight: 650;
+      }
+      aside #close {
+        background: #fff8;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border-radius: 50%;
+      }
+      aside #close svg {
+        width: 17px;
+        height: 17px;
+        stroke-width: 2.2;
+      }
+      aside #close:hover {
+        background: white;
+      }
+      aside small {
+        font-size: 14px;
+        color: #404044;
+        margin: 21px 10px 8px;
+        letter-spacing: -0.012em;
+      }
+      #places small:not(:first-child) {
+        border-top: 1px solid var(--line);
+        padding-top: 18px;
+        margin-top: 16px;
+      }
+      #places button {
+        justify-content: flex-start;
+        font-size: 15px;
+        font-weight: 500;
+        line-height: 1.27;
+        letter-spacing: -0.018em;
+        text-align: left;
+        gap: 13px;
+        border-radius: 15px;
+        width: 100%;
+        padding: 9px 11px;
+      }
+      #places button[data-current],
+      #places button:hover {
+        background: #ffffff75;
+      }
+      #places button[data-current] {
+        box-shadow: inset 0 0 0 1px #ffffff55;
+      }
+      .tag {
+        font-size: 12px;
+        font-weight: 550;
+        letter-spacing: -0.01em;
+        display: grid;
+        place-items: center;
+        flex: none;
+        min-width: 29px;
+        height: 29px;
+        padding: 0 6px;
+        border-radius: 10px;
+        background: #ffffff61;
+        color: #39393e;
+        box-shadow: inset 0 0.75px 0 #ffffff70;
+        font-variant-numeric: tabular-nums;
+      }
+      #places button[data-current] .tag {
+        background: #ffffffeb;
+        color: #17171a;
+      }
+      .place-name em {
+        display: block;
+        font-weight: 450;
+        font-size: 12px;
+        font-style: normal;
+        opacity: 0.72;
+        margin-top: 2px;
+      }
+      #instructions p {
+        line-height: 1.5;
+        font-size: 14px;
+        padding: 8px 10px;
+      }
+      #stats {
+        left: 3%;
+        top: max(84px, calc(env(safe-area-inset-top) + 64px));
+        padding: 11px 15px;
+        border-radius: 16px;
+        font:
+          12px/1.55 ui-monospace,
+          "SF Mono",
+          Menlo,
+          monospace;
+        white-space: pre;
+        pointer-events: none;
+        color: #f4f4f6;
+        background: #16171cb8;
+        -webkit-backdrop-filter: blur(18px);
+        backdrop-filter: blur(18px);
+        box-shadow: inset 0 0 0 0.75px #ffffff26;
+      }
+      #loading {
+        inset: 0;
+        z-index: 7;
+        background: #1c1c1e;
+        display: grid;
+        align-content: center;
+        justify-content: center;
+        text-align: center;
+        padding: 25px;
+      }
+      #loading small {
+        font-size: 26px;
+        letter-spacing: -0.04em;
+      }
+      #message {
+        font-size: 15px;
+        opacity: 0.8;
+        margin-top: 9px;
+      }
+      @media (max-width: 940px) {
+        header {
+          top: max(16px, env(safe-area-inset-top));
+        }
+        .brand svg {
+          width: 32px;
+          height: 32px;
+        }
+        .brand {
+          gap: 6px;
+          font-size: 17px;
+        }
+        header nav button span,
+        .mode span {
+          display: none;
+        }
+        #menu,
+        #home {
+          padding: 12px;
+          height: 43px;
+        }
+        .mode button,
+        .tools button {
+          padding: 10px;
+        }
+        footer {
+          flex-direction: column;
+          align-items: start;
+          bottom: max(18px, env(safe-area-inset-bottom));
+          gap: 14px;
+        }
+        .mode {
+          max-width: 235px;
+        }
+        h1 {
+          max-width: 91vw;
+        }
+        #hint {
+          font-size: 12px;
+        }
+        header nav {
+          gap: 5px;
+        }
+        aside {
+          top: 10px;
+          right: 10px;
+          bottom: 10px;
+          width: min(398px, calc(100% - 20px));
+          padding: 16px 11px;
+        }
+        #stats {
+          font-size: 11px;
+          top: max(70px, calc(env(safe-area-inset-top) + 54px));
+        }
+      }
+      @media (max-width: 940px) and (orientation: portrait) {
+        .tools {
+          top: 76px;
+          transform: none;
+          grid-auto-flow: column;
+        }
+        #stats {
+          top: 136px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Anagkazo campus, interactive 3D model"></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 48 44" aria-hidden="true">
+          <path
+            d="M2 39h44M5 35V15h7v20m3 0V8h7v27m4 0V8h7v27m3 0V15h7v20M5 15V9m7 6V9m3-1V2m7 6V2m4 6V2m7 6V2m3 13V9m7 6V9M5 23h7m3-7h7m4 0h7m3 7h7"
+          /></svg
+        >Anagkazo
+      </div>
+      <nav>
+        <button id="home" class="glass" title="Return to the aerial overview" aria-label="Overview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 9 10-6 10 6-10 6zM2 14l10 6 10-6" /></svg
+          ><span>Overview</span>
+        </button>
+        <button id="menu" class="solid" aria-label="Places" aria-expanded="false" aria-controls="panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg><span>Places</span>
+        </button>
+      </nav>
+    </header>
+    <div class="tools glass">
+      <button id="plus" aria-label="Move closer" title="Move closer">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+      </button>
+      <button id="minus" aria-label="Move back" title="Move back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16" /></svg>
+      </button>
+      <button id="help" aria-label="How to explore" title="How to explore">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 3h.01" />
+        </svg>
+      </button>
+    </div>
+    <pre id="stats" hidden aria-live="off"></pre>
+    <footer>
+      <div>
+        <small id="eyebrow">Campus</small>
+        <h1 id="name">Anagkazo</h1>
+        <p id="hint"></p>
+      </div>
+      <nav class="glass mode" aria-label="Navigation mode">
+        <button id="walk" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="13" cy="4" r="1.6" />
+            <path d="m7 21 3-6-2-3 1-5 4 1 2 4 3 1M10 15l4 2 1 4M9 7 6 9l-1 3" /></svg
+          ><span>Walk</span>
+        </button>
+        <button id="fly" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-8-8 18-2-8z" /></svg><span>Fly</span>
+        </button>
+        <button id="orbit" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M21 12c0 2.2-4 4-9 4s-9-1.8-9-4 4-4 9-4 9 1.8 9 4Z" /></svg
+          ><span>Orbit</span>
+        </button>
+      </nav>
+    </footer>
+    <aside id="panel" hidden aria-labelledby="heading">
+      <div class="side">
+        <h2 id="heading">Places</h2>
+        <button id="close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div id="places"></div>
+      <div id="instructions" hidden>
+        <small>Getting around</small>
+        <p>
+          Orbit turns around the centre of your view. Drag to rotate, right-drag or Shift-drag to pan, and
+          scroll or pinch to zoom.
+        </p>
+        <p>
+          In Fly, drag up to go forward, down to reverse and sideways to turn. Right-drag or Shift-drag to
+          look around. E raises you and Q lowers you.
+        </p>
+        <p>
+          In Walk you stay at eye height and follow the ground, steps and terraces. Drag to look around.
+        </p>
+        <p>
+          Arrow keys move and turn. W and S move forward and back, A and D step sideways. Hold Shift to
+          move faster. On a phone, hold + or − to move.
+        </p>
+        <p>
+          Press H for the overview, P to hide the controls for a presentation, and I to show what is
+          loaded: tiles at each level of detail, draw calls, triangles and frame time.
+        </p>
+        <small>About this model</small>
+        <p>
+          The campus is drawn in three levels of detail. A light shell of the whole site loads first; the
+          buildings near you are then replaced by detailed versions, and released again as you move on.
+          Positions and heights come from the December 2026 drone survey and are good to about 1.5 m.
+        </p>
+      </div>
+    </aside>
+    <div id="loading">
+      <small>Anagkazo</small>
+      <div id="message">Preparing the campus…</div>
+    </div>
+    <script src="config.js"></script>
+    <script src="gl.js"></script>
+    <script src="stream.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

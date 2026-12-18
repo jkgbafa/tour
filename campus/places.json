@@ -1,0 +1,642 @@
+[
+ {
+  "id": "overview",
+  "name": "Museum complex",
+  "group": "Overview",
+  "at": [
+   42,
+   -6,
+   0
+  ],
+  "r": 68,
+  "pitch": 0.55,
+  "home": true
+ },
+ {
+  "id": "r01",
+  "name": "Battle for the Double Portion",
+  "tag": "R01",
+  "group": "Steps to the Anointing",
+  "note": "21 × 10 m, 6 m high",
+  "at": [
+   10.0,
+   36.0,
+   3.25
+  ],
+  "r": 9.9,
+  "pitch": 0.45,
+  "from": [
+   0.6,
+   -0.8
+  ]
+ },
+ {
+  "id": "r02-r05",
+  "name": "West wing",
+  "tag": "R02–R05",
+  "group": "Steps to the Anointing",
+  "note": "16 × 31 m, 5 m high",
+  "at": [
+   7.75,
+   15.5,
+   2.5
+  ],
+  "r": 14.7,
+  "pitch": 0.45,
+  "from": [
+   0.954,
+   0.301
+  ]
+ },
+ {
+  "id": "r06-r08",
+  "name": "Stair block",
+  "tag": "R06–R08",
+  "group": "Steps to the Anointing",
+  "note": "25 × 10 m, 12 m high",
+  "at": [
+   10.5,
+   -5.0,
+   6.0
+  ],
+  "r": 11.4,
+  "pitch": 0.45,
+  "from": [
+   0.418,
+   0.908
+  ]
+ },
+ {
+  "id": "r09",
+  "name": "Catch the Anointing Chapel",
+  "tag": "R09",
+  "group": "Steps to the Anointing",
+  "note": "18 × 11 m, 5 m high",
+  "at": [
+   31.75,
+   3.4000000000000004,
+   2.5
+  ],
+  "r": 8.7,
+  "pitch": 0.45,
+  "from": [
+   -0.506,
+   0.862
+  ]
+ },
+ {
+  "id": "r10-r12",
+  "name": "East wing",
+  "tag": "R10–R12",
+  "group": "Steps to the Anointing",
+  "note": "17 × 38 m, 5 m high",
+  "at": [
+   37.0,
+   30.0,
+   2.5
+  ],
+  "r": 17.7,
+  "pitch": 0.45,
+  "from": [
+   -0.832,
+   -0.555
+  ]
+ },
+ {
+  "id": "entrance-wall",
+  "name": "Entrance wall",
+  "group": "Steps to the Anointing",
+  "note": "former gate, now one wall with a doorway",
+  "at": [
+   24.5,
+   43.0,
+   2.25
+  ],
+  "r": 7.5,
+  "pitch": 0.2,
+  "from": [
+   0.26,
+   0.966
+  ]
+ },
+ {
+  "id": "t1",
+  "name": "Tower 1",
+  "tag": "T1",
+  "group": "Towers",
+  "note": "23.5 m",
+  "at": [
+   -3.5,
+   38.0,
+   11.75
+  ],
+  "r": 14.1,
+  "pitch": 0.22,
+  "from": [
+   0.8,
+   0.6
+  ]
+ },
+ {
+  "id": "t2",
+  "name": "Tower 2",
+  "tag": "T2",
+  "group": "Towers",
+  "note": "29.0 m",
+  "at": [
+   -3.5,
+   51.0,
+   14.5
+  ],
+  "r": 17.4,
+  "pitch": 0.22,
+  "from": [
+   0.8,
+   0.6
+  ]
+ },
+ {
+  "id": "t3",
+  "name": "Tower 3",
+  "tag": "T3",
+  "group": "Towers",
+  "note": "23.0 m",
+  "at": [
+   13.4,
+   55.4,
+   11.5
+  ],
+  "r": 13.8,
+  "pitch": 0.22,
+  "from": [
+   0.8,
+   0.6
+  ]
+ },
+ {
+  "id": "t4",
+  "name": "Tower 4",
+  "tag": "T4",
+  "group": "Towers",
+  "note": "24.0 m",
+  "at": [
+   29.5,
+   58.0,
+   12.0
+  ],
+  "r": 14.4,
+  "pitch": 0.22,
+  "from": [
+   0.8,
+   0.6
+  ]
+ },
+ {
+  "id": "e1",
+  "name": "The Anointed and His Anointing Library",
+  "tag": "E1",
+  "group": "Older buildings",
+  "at": [
+   41.5,
+   -23.0,
+   -1.2000000000000002
+  ],
+  "r": 24.0,
+  "pitch": 0.5,
+  "from": [
+   -0.42,
+   -0.91
+  ]
+ },
+ {
+  "id": "e2",
+  "name": "Flow in the Anointing Chapel",
+  "tag": "E2",
+  "group": "Older buildings",
+  "at": [
+   74.0,
+   -17.95,
+   -1.2000000000000002
+  ],
+  "r": 13.2,
+  "pitch": 0.5,
+  "from": [
+   -0.42,
+   -0.91
+  ]
+ },
+ {
+  "id": "e3",
+  "name": "Steps to God's Presence Library",
+  "tag": "E3",
+  "group": "Older buildings",
+  "at": [
+   97.25,
+   -22.75,
+   -1.2000000000000002
+  ],
+  "r": 31.6,
+  "pitch": 0.5,
+  "from": [
+   -0.42,
+   -0.91
+  ]
+ },
+ {
+  "id": "forecourt",
+  "name": "Forecourt",
+  "group": "Grounds",
+  "note": "4.2 m below the courtyard",
+  "at": [
+   56,
+   -48,
+   -4.2
+  ],
+  "r": 30,
+  "pitch": 0.42,
+  "from": [
+   0.2,
+   -0.98
+  ]
+ },
+ {
+  "id": "rear-lawn",
+  "name": "Rear lawn",
+  "group": "Grounds",
+  "note": "3.5 m below the courtyard",
+  "at": [
+   69.0,
+   7.5,
+   -3.5
+  ],
+  "r": 16.1,
+  "pitch": 0.45,
+  "from": [
+   0.85,
+   0.53
+  ]
+ },
+ {
+  "id": "museum-roundabout",
+  "name": "Museum roundabout and twin-tower gate",
+  "group": "Campus",
+  "at": [
+   19.8,
+   -47.1,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "parade-ground",
+  "name": "Main parade ground / car park",
+  "group": "Campus",
+  "at": [
+   -49.2,
+   108.7,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "anagkazo-quad",
+  "name": "ANAGKAZO main quad",
+  "group": "Campus",
+  "at": [
+   -106.8,
+   215.8,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "brick-auditorium",
+  "name": "Brick auditorium",
+  "group": "Campus",
+  "at": [
+   -158.9,
+   226.8,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "admin-mosaic-building",
+  "name": "White building with stone mosaic facade",
+  "group": "Campus",
+  "at": [
+   -42.8,
+   214.3,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "dorm-courts",
+  "name": "Red-roofed dormitory courts",
+  "group": "Campus",
+  "at": [
+   -124.0,
+   315.1,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "north-hostels",
+  "name": "North hostel blocks",
+  "group": "Campus",
+  "at": [
+   -235.2,
+   369.2,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "triangle-hostel",
+  "name": "Triangle hostel",
+  "group": "Campus",
+  "at": [
+   -190.4,
+   547.0,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "lawn-park",
+  "name": "Lawn park with bungalows",
+  "group": "Campus",
+  "at": [
+   60.2,
+   278.0,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "classroom-blocks",
+  "name": "Grey-roofed stone classroom blocks",
+  "group": "Campus",
+  "at": [
+   66.9,
+   363.7,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "pavilion-table-court",
+  "name": "Table court with gabled huts",
+  "group": "Campus",
+  "at": [
+   153.9,
+   342.9,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "east-hall",
+  "name": "East red-roofed hall and amphitheatre",
+  "group": "Campus",
+  "at": [
+   223.3,
+   402.2,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "pavilion-square",
+  "name": "Pavilion square",
+  "group": "Campus",
+  "at": [
+   142.8,
+   -98.1,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "southeast-gardens",
+  "name": "South-east gardens and bungalows",
+  "group": "Campus",
+  "at": [
+   226.7,
+   -83.7,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "road-towers",
+  "name": "Tree-lined road and pike towers",
+  "group": "Campus",
+  "at": [
+   199.5,
+   -178.3,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "gatehouse",
+  "name": "WORK FOR THE LORD gatehouse",
+  "group": "Campus",
+  "at": [
+   256.2,
+   -258.6,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "main-gate",
+  "name": "ANAGKAZO main gate and front lawn",
+  "group": "Campus",
+  "at": [
+   304.8,
+   -286.2,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "gate-table-court",
+  "name": "Gate table court and ring pavilions",
+  "group": "Campus",
+  "at": [
+   312.7,
+   -214.6,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "white-roof-compound",
+  "name": "White-roofed compound",
+  "group": "Campus",
+  "at": [
+   305.1,
+   -371.4,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "bungalow-compound-west",
+  "name": "West bungalow compound",
+  "group": "Campus",
+  "at": [
+   -41.1,
+   -146.1,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "jericho-forest",
+  "name": "Jericho Forest (forest belt and roads)",
+  "group": "Campus",
+  "at": [
+   35.4,
+   -249.5,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "first-love-chapel",
+  "name": "First Love Chapel and stone towers",
+  "group": "Campus",
+  "at": [
+   -109.8,
+   -414.8,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "west-parade-ground",
+  "name": "West parade ground",
+  "group": "Campus",
+  "at": [
+   -55.2,
+   -349.7,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "statue-lawn",
+  "name": "Statue lawn / Jericho Forest Prayer Walk entrance",
+  "group": "Campus",
+  "at": [
+   10.6,
+   -307.0,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "prayer-village",
+  "name": "Prayer village cottages",
+  "group": "Campus",
+  "at": [
+   -208.9,
+   -540.6,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "lighthouse-lawns",
+  "name": "Lighthouse lawns",
+  "group": "Campus",
+  "at": [
+   -41.3,
+   -589.8,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "lawn-pavilions",
+  "name": "Lawn pavilions",
+  "group": "Campus",
+  "at": [
+   77.6,
+   -650.4,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "long-sheds",
+  "name": "Long red-roofed shed complex",
+  "group": "Campus",
+  "at": [
+   83.5,
+   -798.9,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "stadium",
+  "name": "Stadium and tower-fronted event ground",
+  "group": "Campus",
+  "at": [
+   220.3,
+   -861.5,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "cleared-land-southwest",
+  "name": "Cleared land (south-west)",
+  "group": "Campus",
+  "at": [
+   104.4,
+   -1038.4,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "castle-complex",
+  "name": "Unfinished stone castle complex",
+  "group": "Campus",
+  "at": [
+   227.9,
+   -502.4,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "terrace-sign",
+  "name": "Checkerboard terrace and JESUS SAVIOUR OF THE WORLD sign",
+  "group": "Campus",
+  "at": [
+   239.0,
+   -629.2,
+   null
+  ],
+  "r": 70
+ },
+ {
+  "id": "ravine-road",
+  "name": "Ravine road, canal and bridges",
+  "group": "Campus",
+  "at": [
+   111.2,
+   -548.1,
+   null
+  ],
+  "r": 70
+ }
+]

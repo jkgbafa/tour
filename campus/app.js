@@ -1,0 +1,524 @@
+"use strict";
+// Camera, input, places and the readout. Conventions follow the published tour (tour.js): yaw 0 looks
+// along +Y, positions are Blender metres, and the three modes are Walk, Fly and Orbit.
+const $ = (id) => document.getElementById(id),
+  canvas = $("scene");
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x)),
+  add = (a, b) => a.map((x, i) => x + b[i]),
+  sub = (a, b) => a.map((x, i) => x - b[i]),
+  mul = (a, t) => a.map((x) => x * t);
+const mix = (a, b, t) => add(a, mul(sub(b, a), t)),
+  dist = (a, b) => Math.hypot(...sub(a, b)),
+  ease = (t) => t * t * (3 - 2 * t);
+const angleDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const NAV = CAMPUS.nav,
+  halfFov = () => Math.max(0.46, (0.43 * innerHeight) / innerWidth);
+function look(pos, target) {
+  const [x, y, z] = sub(target, pos);
+  return { pos, yaw: Math.atan2(x, y), pitch: Math.atan2(z, Math.hypot(x, y)) };
+}
+function basis({ pos, yaw, pitch }) {
+  const sx = Math.sin(yaw),
+    cx = Math.cos(yaw),
+    sp = Math.sin(pitch),
+    cp = Math.cos(pitch);
+  return { pos, forward: [sx * cp, cx * cp, sp], right: [cx, -sx, 0], up: [-sx * sp, -cx * sp, cp], angle: halfFov() };
+}
+let manifest,
+  gpu,
+  stream,
+  ground = null,
+  places = [],
+  camera = look([120, -160, 120], [40, -5, 0]),
+  pivot = [40, -5, 0],
+  radius = 200,
+  mode = "orbit",
+  feet = 0,
+  flight = null,
+  dirty = true,
+  seen = -1;
+let keys = new Set(),
+  hold = 0,
+  wheel = 0,
+  mouse = null,
+  dragged = false,
+  points = new Map(),
+  pinch = 0,
+  velocity = [0, 0, 0],
+  turnRate = 0;
+const frames = [];
+let frameMs = 16.7,
+  drawMs = 0;
+
+// ---------- ground ----------
+const topAt = (x, y) => (ground ? ground.floor(x, y, Infinity) : -Infinity);
+function heightAbove(p) {
+  const f = ground ? ground.floor(p[0], p[1], p[2] + 0.5) : -Infinity;
+  return Math.max(0.2, p[2] - (isFinite(f) ? f : manifest.bounds[2]));
+}
+// Where the centre of the view meets the model, for orbiting and for aiming the shadow cascades.
+function focusDistance(view) {
+  if (!ground) return view.forward[2] < -0.05 ? clamp((view.pos[2] - 0) / -view.forward[2], 2, 1500) : 400;
+  for (let t = 1.5; t < 1500; t += Math.max(0.75, t * 0.04)) {
+    const p = add(view.pos, mul(view.forward, t));
+    if (p[2] <= topAt(p[0], p[1])) return t;
+  }
+  return 1500;
+}
+const inWorld = (p) =>
+  p[0] > manifest.bounds[0] - 200 && p[0] < manifest.bounds[3] + 200 && p[1] > manifest.bounds[1] - 200 && p[1] < manifest.bounds[4] + 200 && p[2] < NAV.top;
+function moveBy(v) {
+  // One axis at a time so a diagonal move slides along a wall instead of stopping.
+  const count = Math.max(1, Math.ceil(Math.hypot(...v) / 0.25));
+  for (let k = 0; k < count; k++)
+    for (const axis of [2, 0, 1]) {
+      const d = v[axis] / count;
+      if (!d || (axis === 2 && mode === "walk")) continue;
+      const p = camera.pos.slice();
+      p[axis] += d;
+      if (!inWorld(p)) continue;
+      if (mode === "walk") {
+        if (!ground) continue;
+        const ahead = p.slice();
+        ahead[axis] += Math.sign(d) * 0.3;
+        const g = ground.floor(p[0], p[1], feet + NAV.step);
+        if (!isFinite(g) || ground.solid(p[0], p[1], g + 0.5) !== null || ground.solid(ahead[0], ahead[1], g + 0.5) !== null) continue;
+        feet = g;
+      } else if (ground) {
+        if (ground.solid(p[0], p[1], p[2]) !== null) continue;
+        const f = ground.floor(p[0], p[1], p[2] + 0.4);
+        if (isFinite(f) && p[2] < f + 0.6) {
+          if (axis === 2) continue;
+          p[2] = f + 0.6;
+        }
+      }
+      camera.pos = p;
+      dirty = true;
+    }
+}
+function orbit(yaw, pitch, distance, target = pivot) {
+  const pos = sub(target, mul(basis({ yaw, pitch }).forward, distance));
+  if (!inWorld(pos) || pos[2] < topAt(pos[0], pos[1]) + 0.5) return;
+  camera = { pos, yaw, pitch };
+  pivot = target;
+  radius = distance;
+  dirty = true;
+}
+
+// ---------- modes ----------
+const levelForward = () => [Math.sin(camera.yaw), Math.cos(camera.yaw), 0];
+function resetMotion() {
+  keys.clear();
+  turnRate = hold = wheel = 0;
+  velocity = [0, 0, 0];
+}
+function modeTo(m) {
+  mode = m;
+  dirty = true;
+  for (const id of ["walk", "fly", "orbit"]) {
+    $(id).classList.toggle("on", id === m);
+    $(id).setAttribute("aria-pressed", String(id === m));
+  }
+  const touch = matchMedia("(pointer:coarse)").matches;
+  $("hint").textContent = touch
+    ? { orbit: "Drag to orbit · Pinch to zoom", fly: "Drag up to advance · Drag sideways to turn · Pinch to move", walk: "Drag to look · Hold + or − to move" }[m]
+    : { orbit: "Drag to orbit · Scroll to zoom · Right-drag to pan", fly: "Drag up to advance · Right-drag to look · E / Q for height", walk: "Drag to look around · Arrow keys to walk and turn" }[m];
+}
+function switchMode(next) {
+  resetMotion();
+  panel();
+  flight = null;
+  if (mode === next) return;
+  if (next === "orbit") {
+    const view = basis(camera);
+    radius = clamp(focusDistance(view), 2, 1200);
+    pivot = add(camera.pos, mul(view.forward, radius));
+  }
+  if (next === "walk") {
+    // Land on whatever is under the camera, then follow the ground from there.
+    const g = ground ? ground.floor(camera.pos[0], camera.pos[1], camera.pos[2] + 0.2) : -Infinity;
+    if (!isFinite(g)) return;
+    feet = g;
+    const view = { pos: [camera.pos[0], camera.pos[1], g + NAV.eye], yaw: camera.yaw, pitch: clamp(camera.pitch, -0.1, 0.3) };
+    flyTo(view, () => modeTo("walk"), clamp(Math.abs(camera.pos[2] - view.pos[2]) * 0.03, 0.3, 1.6));
+    return;
+  }
+  modeTo(next);
+}
+
+// ---------- flights and places ----------
+function flyTo(view, after, seconds) {
+  const length = dist(camera.pos, view.pos);
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) seconds = 0.001;
+  flight = {
+    a: { ...camera, pos: camera.pos.slice() },
+    b: view,
+    time: 0,
+    duration: seconds ?? clamp(0.9 + length * 0.0042, 1, 4.6),
+    lift: length > 90 ? clamp(length * 0.14, 0, 130) : 0, // long hops arc over the roofs
+    after,
+  };
+}
+function stepFlight(dt) {
+  const f = flight;
+  f.time += dt;
+  const t = clamp(f.time / f.duration, 0, 1),
+    u = ease(t);
+  const pos = mix(f.a.pos, f.b.pos, u);
+  pos[2] += f.lift * Math.sin(Math.PI * u);
+  camera = { pos, yaw: f.a.yaw + angleDiff(f.a.yaw, f.b.yaw) * u, pitch: f.a.pitch + (f.b.pitch - f.a.pitch) * u };
+  dirty = true;
+  if (t >= 1) {
+    camera = { ...f.b, pos: f.b.pos.slice() };
+    flight = null;
+    f.after?.();
+  }
+}
+// Stand back far enough to fit the place, on the sunlit side unless the place says otherwise.
+function frame(place) {
+  const at = place.at.slice();
+  if (at[2] == null) at[2] = isFinite(topAt(at[0], at[1])) ? Math.min(topAt(at[0], at[1]), 40) : 0;
+  const from = place.from || [0.72, -0.69],
+    pitch = place.pitch ?? 0.5;
+  const distance = (place.r * 1.2) / Math.min(halfFov(), (halfFov() * innerWidth) / innerHeight);
+  const pos = add(at, [from[0] * distance * Math.cos(pitch), from[1] * distance * Math.cos(pitch), distance * Math.sin(pitch)]);
+  return { view: look(pos, at), at, distance };
+}
+let current = null; // the place in the title, until the visitor wanders off
+function label(name, group, id) {
+  current = places.find((p) => p.id === id) || null;
+  $("name").textContent = name;
+  $("eyebrow").textContent = group;
+  for (const b of $("places").querySelectorAll("button")) b.toggleAttribute("data-current", b.dataset.id === id);
+}
+function visit(id, instant) {
+  const place = places.find((p) => p.id === id);
+  if (!place) return;
+  panel();
+  resetMotion();
+  label(place.name, place.group, place.id);
+  const { view, at, distance } = frame(place);
+  modeTo("fly");
+  flyTo(
+    view,
+    () => {
+      pivot = at;
+      radius = distance;
+      modeTo("orbit");
+    },
+    instant ? 0.001 : undefined,
+  );
+}
+function cancel() {
+  if (!flight) return;
+  flight = null;
+  modeTo("fly");
+  label("Free flight", "Explore");
+}
+function panel(open = false, help = false) {
+  $("panel").hidden = !open;
+  $("menu").setAttribute("aria-expanded", String(open && !help));
+  $("heading").textContent = help ? "How to explore" : "Places";
+  $("places").hidden = help;
+  $("instructions").hidden = !help;
+  $("panel").scrollTop = 0;
+}
+function listPlaces() {
+  let group;
+  for (const place of places) {
+    if (place.group !== group) {
+      const title = document.createElement("small");
+      title.textContent = group = place.group;
+      $("places").append(title);
+    }
+    const b = document.createElement("button"),
+      text = document.createElement("span");
+    b.dataset.id = place.id;
+    if (place.tag) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = place.tag;
+      b.append(tag);
+    }
+    text.className = "place-name";
+    text.textContent = place.name;
+    // Say so when the scene has nothing but bare ground there yet (campus areas before the campus build).
+    const reach = place.r + 60;
+    const built = stream.tiles.some((t) => t.b[0] && t.box[0] < place.at[0] + reach && t.box[3] > place.at[0] - reach && t.box[1] < place.at[1] + reach && t.box[4] > place.at[1] - reach);
+    const remark = built ? place.note : "Not modelled yet";
+    if (remark) {
+      const note = document.createElement("em");
+      note.textContent = remark;
+      text.append(note);
+    }
+    b.append(text);
+    b.onclick = () => visit(place.id);
+    $("places").append(b);
+  }
+}
+
+// ---------- input ----------
+function zoom(amount) {
+  if (flight) return;
+  if (mode === "orbit") return orbit(camera.yaw, camera.pitch, clamp(radius * Math.exp(amount), 2, 2500));
+  const speed = mode === "walk" ? 5 : clamp(heightAbove(camera.pos) * 0.9, 8, 140);
+  moveBy(mul(mode === "walk" ? levelForward() : basis(camera).forward, -amount * speed));
+}
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.onpointerdown = (e) => {
+  if (!$("panel").hidden) return panel();
+  wheel = 0;
+  canvas.setPointerCapture(e.pointerId);
+  points.set(e.pointerId, [e.clientX, e.clientY]);
+  if (points.size > 1) {
+    pinch = dist(...points.values());
+    dragged = true;
+    return;
+  }
+  mouse = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey };
+  dragged = false;
+};
+canvas.onpointermove = (e) => {
+  if (!points.has(e.pointerId)) return;
+  points.set(e.pointerId, [e.clientX, e.clientY]);
+  if (points.size > 1) {
+    const d = dist(...points.values());
+    cancel();
+    zoom(Math.log(Math.max(1, pinch) / Math.max(1, d)));
+    pinch = d;
+    return;
+  }
+  if (!mouse) return;
+  const x = e.clientX - mouse.x,
+    y = e.clientY - mouse.y;
+  if (!dragged && Math.hypot(x, y) < 3) return;
+  cancel();
+  dragged = true;
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  if (mode === "orbit") {
+    if (mouse.pan) {
+      const { right, up } = basis(camera);
+      orbit(camera.yaw, camera.pitch, radius, add(pivot, mul(add(mul(right, -x), mul(up, y)), (radius * 2 * halfFov()) / innerHeight)));
+    } else orbit(camera.yaw - x * 0.005, clamp(camera.pitch - y * 0.0045, -1.52, 1.35), radius);
+  } else if (mode === "fly" && !mouse.pan) {
+    // Ignore a little cross-axis noise from a mostly straight trackpad drag.
+    if (Math.abs(x) > Math.abs(y) * 0.14) camera.yaw += x * 0.004;
+    if (Math.abs(y) > Math.abs(x) * 0.14) moveBy(mul(levelForward(), (-y * clamp(heightAbove(camera.pos) * 0.9, 14, 260)) / innerHeight));
+    dirty = true;
+  } else {
+    camera.yaw += x * 0.004;
+    camera.pitch = clamp(camera.pitch - y * 0.0036, -1.31, 1.31);
+    dirty = true;
+  }
+};
+canvas.onpointerup = canvas.onpointercancel = (e) => {
+  points.delete(e.pointerId);
+  mouse = null;
+};
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  cancel();
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  if (delta * wheel < 0) wheel = 0;
+  wheel = clamp(wheel + delta * 0.0015, -0.42, 0.42);
+};
+for (const [id, direction] of [
+  ["plus", -1],
+  ["minus", 1],
+]) {
+  const b = $(id);
+  b.onpointerdown = (e) => {
+    cancel();
+    b.setPointerCapture(e.pointerId);
+    hold = direction;
+    wheel = 0;
+  };
+  b.onlostpointercapture = b.onpointerup = b.onpointercancel = () => (hold = 0);
+  b.onclick = (e) => {
+    if (!e.detail) (cancel(), zoom(direction * 0.19)); // keyboard activation
+  };
+}
+window.onkeydown = (e) => {
+  if (e.metaKey || e.altKey || e.ctrlKey) return;
+  if (e.code === "Escape") {
+    document.body.classList.remove("presenting");
+    panel();
+    cancel();
+    return;
+  }
+  if (e.repeat && /^Key[IPH]$/.test(e.code)) return;
+  if (e.code === "KeyI") return void ($("stats").hidden = !$("stats").hidden);
+  if (e.code === "KeyP") return void (panel(), document.body.classList.toggle("presenting"));
+  if (e.code === "KeyH") return visit(places.find((p) => p.home)?.id);
+  if (!/^(Arrow(Up|Down|Right|Left)|Key[WASDEQ]|Shift(Left|Right))$/.test(e.code)) return;
+  e.preventDefault();
+  cancel();
+  if (mode === "orbit" && !e.code.startsWith("Shift") && !/^Arrow(Up|Down)$/.test(e.code)) modeTo("fly");
+  keys.add(e.code);
+};
+window.onkeyup = (e) => keys.delete(e.code);
+window.onblur = () => {
+  resetMotion();
+  mouse = null;
+  points.clear();
+};
+window.onresize = () => (dirty = true);
+$("home").onclick = () => visit(places.find((p) => p.home)?.id);
+$("menu").onclick = () => panel(true);
+$("help").onclick = () => panel(true, true);
+$("close").onclick = () => panel();
+for (const id of ["walk", "fly", "orbit"]) $(id).onclick = () => switchMode(id);
+
+// ---------- frame ----------
+function view() {
+  const v = basis(camera);
+  v.height = heightAbove(camera.pos);
+  v.focus = focusDistance(v);
+  v.near = clamp(v.height * 0.06, 0.2, 6);
+  v.far = 7000;
+  return v;
+}
+function readout() {
+  const coarse = stream.tiles.filter((t) => t.shown === 2).length;
+  const s = gpu.stats;
+  $("stats").textContent =
+    `Tiles      LOD0 ${stream.loaded(0).length}   LOD1 ${stream.loaded(1).length}   LOD2 shell (${coarse} of ${stream.tiles.length} tiles coarse)\n` +
+    `Drawing    ${s.draws} calls   ${(s.tris / 1e6).toFixed(2)} M triangles   ${s.seen} tiles in view\n` +
+    `Frame      ${frameMs.toFixed(1)} ms   draw ${drawMs.toFixed(1)} ms   detail in memory ${(stream.memory() / 1048576).toFixed(1)} MB\n` +
+    `Streaming  ${stream.counters.fetched} loaded   ${stream.counters.freed} released` +
+    (stream.busy ? "   loading…" : "");
+}
+let before = 0,
+  lastRead = 0,
+  rendered = false;
+function tick(time) {
+  const dt = Math.min((time - before) / 1000, 0.1);
+  if (rendered) {
+    frameMs += (time - before - frameMs) * 0.1;
+    frames.push(time - before);
+    if (frames.length > 4000) frames.shift();
+  }
+  before = time;
+  const down = (a, b) => Number(keys.has(a) || keys.has(b));
+  if (flight) stepFlight(dt);
+  if (hold) zoom(hold * dt * 1.08);
+  if (!flight && Math.abs(wheel) > 0.0005) {
+    const d = wheel * (1 - Math.exp(-dt * 16));
+    wheel -= d;
+    zoom(d);
+  }
+  if (!flight && mode === "walk") {
+    const dz = feet + NAV.eye - camera.pos[2];
+    if (Math.abs(dz) > 0.001) {
+      camera.pos[2] += dz * (1 - Math.exp(-dt * 10));
+      dirty = true;
+    }
+  }
+  if (!flight) {
+    const steer = down("ArrowRight") - down("ArrowLeft");
+    turnRate += (steer * 1.42 - turnRate) * (1 - Math.exp(-dt * (steer ? 15 : 28)));
+    if (Math.abs(turnRate) > 0.001) {
+      camera.yaw += turnRate * dt;
+      dirty = true;
+    }
+  }
+  if (mode === "orbit" && !flight) {
+    const direction = down("ArrowDown") - down("ArrowUp");
+    if (direction) zoom(direction * dt * 0.88);
+  } else if (!flight && (keys.size || Math.hypot(...velocity) > 0.01)) {
+    const motion = add(
+      add(mul(levelForward(), down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown")), mul(basis(camera).right, down("KeyD") - down("KeyA"))),
+      [0, 0, mode === "fly" ? down("KeyE") - down("KeyQ") : 0],
+    );
+    const speed = (mode === "walk" ? NAV.walk : clamp(heightAbove(camera.pos) * 0.6, 5, 90)) * (down("ShiftLeft", "ShiftRight") ? 2.5 : 1);
+    const length = Math.hypot(...motion);
+    velocity = mix(velocity, mul(motion, speed / Math.max(1, length)), 1 - Math.exp(-dt * (length ? 14 : 28)));
+    moveBy(mul(velocity, dt));
+  }
+  // Never leave the camera inside a terrace or a wall, however it got there.
+  const roof = !flight && ground ? ground.solid(camera.pos[0], camera.pos[1], camera.pos[2]) : null;
+  if (roof !== null && mode !== "walk") {
+    camera.pos[2] = roof + 0.6;
+    dirty = true;
+  }
+  if (current && !flight && Math.hypot(camera.pos[0] - current.at[0], camera.pos[1] - current.at[1]) > current.r * 5 + 60) label("Free flight", "Explore");
+  stream.update(camera.pos);
+  rendered = dirty || seen !== gpu.version();
+  if (rendered) {
+    const start = performance.now();
+    gpu.draw(view(), stream.scene());
+    drawMs += (performance.now() - start - drawMs) * 0.1;
+    seen = gpu.version();
+    dirty = false;
+  }
+  if (!$("stats").hidden && time - lastRead > 250) {
+    lastRead = time;
+    readout();
+  }
+  requestAnimationFrame(tick);
+}
+
+(async () => {
+  const query = new URLSearchParams(location.search);
+  const base = (/^[\w-]+$/.test(query.get("data") || "") ? query.get("data") : "data") + "/";
+  [manifest, places] = await Promise.all([base + "manifest.json", "places.json"].map((url) => fetch(url).then((r) => r.json())));
+  gpu = createRenderer(canvas, manifest, CAMPUS.look);
+  stream = createStream(manifest, gpu, base, CAMPUS.stream);
+  listPlaces();
+  const start = places.find((p) => p.id === query.get("visit")) || places.find((p) => p.home) || places[0];
+  const { view: first, at, distance } = frame(start);
+  camera = first;
+  pivot = at;
+  radius = distance;
+  label(start.name, start.group, start.id);
+  modeTo("orbit");
+  await stream.ready; // the coarse shell is enough for a first picture
+  requestAnimationFrame((time) => {
+    before = time;
+    tick(time);
+    $("loading").hidden = true;
+  });
+  fetch(base + manifest.ground.f)
+    .then(inflate)
+    .then((bytes) => {
+      ground = createGround(bytes);
+      dirty = true;
+    });
+  // Hooks for reconstruction/test_campus.py and for scripted screenshots.
+  window.campus = {
+    manifest,
+    places,
+    stream,
+    gpu,
+    frames,
+    visit,
+    loaded: stream.loaded,
+    get camera() {
+      return camera;
+    },
+    get mode() {
+      return mode;
+    },
+    get flying() {
+      return !!flight;
+    },
+    get groundReady() {
+      return !!ground;
+    },
+    goto: (pos, target, seconds) => (modeTo("fly"), flyTo(look(pos, target), null, seconds)),
+    walkFrom: (x, y) => ((camera.pos = [x, y, topAt(x, y) + 30]), switchMode("fly"), switchMode("walk")),
+    moveBy,
+    stats: () => ({ lod0: stream.loaded(0).length, lod1: stream.loaded(1).length, draws: gpu.stats.draws, tris: gpu.stats.tris, frame: frameMs, busy: stream.busy, ...stream.counters }),
+    bench(count = 30) {
+      const scene = stream.scene(),
+        v = view(),
+        start = performance.now();
+      for (let k = 0; k < count; k++) (gpu.draw(v, scene), gpu.finish());
+      return (performance.now() - start) / count;
+    },
+  };
+})().catch((e) => {
+  console.error(e);
+  $("message").textContent = e.message;
+});
