@@ -6,6 +6,28 @@ async function inflate(response) {
   if (!response.ok) throw Error("Could not load " + response.url);
   return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 }
+// Hosts drop the odd request (a 503, a blip on mobile data). Try a file a few times before giving up on it.
+async function get(url, signal) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await inflate(await fetch(url, { signal }));
+    } catch (e) {
+      if (e.name === "AbortError" || attempt === 2) throw e;
+      await new Promise((done) => setTimeout(done, 400 * (attempt + 1)));
+    }
+  }
+}
+
+// The handful of files the page cannot start without keep trying, with a growing pause, until they arrive.
+async function must(load) {
+  for (let wait = 500; ; wait = Math.min(8000, wait * 2)) {
+    try {
+      return await load();
+    } catch (e) {
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  }
+}
 
 function createStream(manifest, gpu, base, tune) {
   const tiles = manifest.tiles.map((t, order) => ({
@@ -16,6 +38,8 @@ function createStream(manifest, gpu, base, tune) {
     shown: 2, // level on screen
     mesh: [null, null],
     loading: [null, null],
+    fails: [0, 0],
+    retryAt: [0, 0], // a tile that failed waits before it is asked for again, longer each time
     distance: Infinity,
   }));
   const streamed = tiles.filter((t) => t.b[0]);
@@ -25,13 +49,18 @@ function createStream(manifest, gpu, base, tune) {
     dirty = true;
   const counters = { fetched: 0, bytes: 0, freed: 0, peak0: 0 };
 
-  const ready = fetch(base + manifest.lod2.f)
-    .then(inflate)
-    .then((bytes) => {
+  const ready = must(() => get(base + manifest.lod2.f)).then((bytes) => {
       shell = gpu.uploadShell(bytes);
       dirty = true;
     });
-  const lib = (lod) => (library[lod] ??= fetch(base + manifest.lib[lod].f).then(inflate).then((bytes) => gpu.upload(bytes, null)));
+  // A failed download must not be remembered, or every tile at that level would fail for good.
+  const lib = (lod) =>
+    (library[lod] ??= get(base + manifest.lib[lod].f)
+      .then((bytes) => gpu.upload(bytes, null))
+      .catch((e) => {
+        library[lod] = null;
+        throw e;
+      }));
 
   function distance(box, p) {
     const d = [0, 1, 2].map((k) => Math.max(box[k] - p[k], 0, p[k] - box[k + 3]));
@@ -54,16 +83,21 @@ function createStream(manifest, gpu, base, tune) {
     active++;
     try {
       const [bytes, shared] = await Promise.all([
-        fetch(base + "t/" + t.key + "." + lod + ".bin", { signal: control.signal }).then(inflate),
+        get(base + "t/" + t.key + "." + lod + ".bin", control.signal),
         lib(lod),
       ]);
       if (t.loading[lod] !== control) return; // no longer wanted
       t.mesh[lod] = gpu.upload(bytes, shared);
       counters.fetched++;
       counters.bytes += t.b[lod];
+      t.fails[lod] = 0;
       dirty = true;
     } catch (e) {
-      if (e.name !== "AbortError") console.error(e);
+      if (e.name !== "AbortError") {
+        counters.failed = (counters.failed || 0) + 1;
+        t.retryAt[lod] = performance.now() + Math.min(30000, 1000 * 2 ** t.fails[lod]++);
+        if (t.fails[lod] === 1) console.warn(e.message);
+      }
     } finally {
       if (t.loading[lod] === control) t.loading[lod] = null;
       active--;
@@ -89,7 +123,10 @@ function createStream(manifest, gpu, base, tune) {
     }
     // Nearest first, a few at a time.
     if (active < tune.fetches) {
-      const queue = streamed.filter((t) => t.want < 2 && !t.mesh[t.want] && !t.loading[t.want]).sort((a, b) => a.distance - b.distance);
+      const now = performance.now();
+      const queue = streamed
+        .filter((t) => t.want < 2 && !t.mesh[t.want] && !t.loading[t.want] && now >= t.retryAt[t.want])
+        .sort((a, b) => a.distance - b.distance);
       for (const t of queue) {
         if (active >= tune.fetches) break;
         load(t, t.want);

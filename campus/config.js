@@ -6,7 +6,7 @@ const CAMPUS = {
   stream: {
     lod0: [220, 275], // full detail: load nearer than the first number, unload beyond the second
     lod1: [480, 580], // medium detail (no pikes, ribs, hardware; reduced trees), same pattern
-    touch: 0.65, // phones and tablets use these radii times this
+    touch: 0.55, // each lighter step (phones start one step down) uses these radii times this
     fetches: 4, // tile downloads in flight at once
   },
   look: {
@@ -35,5 +35,38 @@ for (const [key, value] of new URLSearchParams(location.search)) {
   for (const group of Object.values(CAMPUS))
     if (key in group) group[key] = Array.isArray(group[key]) ? numbers : numbers[0];
 }
-if (matchMedia("(pointer:coarse)").matches)
-  for (const key of ["lod0", "lod1"]) CAMPUS.stream[key] = CAMPUS.stream[key].map((r) => r * CAMPUS.stream.touch);
+// Lighter modes. Phones and tablets start one step down. If the last visit in this tab ended badly
+// (the browser killed the page for memory, or the graphics context was lost), the reload steps down again.
+// Force a step from the address bar with ?lite=0, 1 or 2.
+{
+  const RUNNING = "campus-running",
+    LITE = "campus-lite";
+  let lite = +(sessionStorage.getItem(LITE) || 0);
+  if (sessionStorage.getItem(RUNNING)) lite = Math.min(2, lite + 1);
+  const asked = new URLSearchParams(location.search).get("lite");
+  if (asked !== null) lite = Math.max(0, Math.min(2, +asked || 0));
+  sessionStorage.setItem(LITE, lite);
+  sessionStorage.setItem(RUNNING, "1");
+  const clean = () => sessionStorage.removeItem(RUNNING);
+  addEventListener("pagehide", clean);
+  document.addEventListener("visibilitychange", () => (document.hidden ? clean() : sessionStorage.setItem(RUNNING, "1")));
+  addEventListener("DOMContentLoaded", () =>
+    document.getElementById("scene")?.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      if (Date.now() - +(sessionStorage.getItem("campus-lost") || 0) < 20000) return; // never loop
+      sessionStorage.setItem("campus-lost", Date.now());
+      sessionStorage.setItem(LITE, Math.min(2, lite + 1));
+      location.reload();
+    }),
+  );
+  const step = Math.min(2, lite + (matchMedia("(pointer:coarse)").matches ? 1 : 0));
+  const touch = CAMPUS.stream.touch;
+  const mode = [null, { radius: touch, pixelRatio: 1.4, shadowSize: 2048 }, { radius: touch * 0.5, pixelRatio: 1, shadowSize: 1024, textureSize: 512 }][step];
+  if (mode) {
+    for (const key of ["lod0", "lod1"]) CAMPUS.stream[key] = CAMPUS.stream[key].map((r) => r * mode.radius);
+    Object.assign(CAMPUS.look, { ao: 0, pixelRatio: Math.min(CAMPUS.look.pixelRatio, mode.pixelRatio) });
+    CAMPUS.look.shadowSize ||= mode.shadowSize;
+    if (mode.textureSize) CAMPUS.look.textureSize ||= mode.textureSize;
+  }
+  CAMPUS.lite = step;
+}

@@ -462,7 +462,16 @@ function tick(time) {
 (async () => {
   const query = new URLSearchParams(location.search);
   const base = (/^[\w-]+$/.test(query.get("data") || "") ? query.get("data") : "data") + "/";
-  [manifest, places] = await Promise.all([base + "manifest.json", "places.json"].map((url) => fetch(url).then((r) => r.json())));
+  [manifest, places] = await Promise.all(
+    [base + "manifest.json", "places.json"].map((url) =>
+      must(() =>
+        fetch(url).then((r) => {
+          if (!r.ok) throw Error("Could not load " + url);
+          return r.json();
+        }),
+      ),
+    ),
+  );
   gpu = createRenderer(canvas, manifest, CAMPUS.look);
   stream = createStream(manifest, gpu, base, CAMPUS.stream);
   listPlaces();
@@ -479,9 +488,7 @@ function tick(time) {
     tick(time);
     $("loading").hidden = true;
   });
-  fetch(base + manifest.ground.f)
-    .then(inflate)
-    .then((bytes) => {
+  must(() => get(base + manifest.ground.f)).then((bytes) => {
       ground = createGround(bytes);
       dirty = true;
     });
