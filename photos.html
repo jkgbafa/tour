@@ -47,7 +47,7 @@ dialog a:hover,dialog button:hover{background:#ffffff32}
 @media(max-width:680px){header{padding:15px 4%}header a:first-child{font-size:17px}.pill,nav a,dialog a,dialog button{font-size:13px;padding:10px 12px}h1{margin-top:34px}
 .row{padding:10px 4%}.actions{gap:6px}#grid{gap:17px}.caption{padding:12px 15px 16px}.row:last-child{padding-bottom:max(18px,env(safe-area-inset-bottom))}}
 </style>
-<header><a href="index.html">Anagkazo</a><a class="pill" href="photos.zip?v=gallery3" download>Download labelled set</a></header>
+<header><a href="classic.html">Anagkazo</a><a class="pill" href="photos.zip?v=gallery3" download>Download labelled set</a></header>
 <main>
 <h1>Design photographs</h1>
 <p id="intro"></p>
@@ -109,7 +109,7 @@ function show(s){
     a.target="_blank";a.rel="noopener";a.textContent="Read verse";el("details").append(" · ",a);
   }
   el("count").textContent=(list.indexOf(s)+1)+" / "+list.length;
-  el("visit").href="index.html?v=gallery3&visit="+shot.visit+(shot.code.startsWith("I")?"&inside=1":shot.visit===15?"&design="+(shot.design||0)+"&time="+(shot.code.endsWith("-B")?"night":"day"):"");
+  el("visit").href="classic.html?v=gallery3&visit="+shot.visit+(shot.code.startsWith("I")?"&inside=1":shot.visit===15?"&design="+(shot.design||0)+"&time="+(shot.code.endsWith("-B")?"night":"day"):"");
   el("sheet").hidden=!s.design;
   if(s.design)el("sheet").href="presence/"+String(s.design).padStart(2,"0")+".jpg";
   el("compare").hidden=!s.blank;

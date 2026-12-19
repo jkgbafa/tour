@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <link rel="icon" href="data:," />
+    <title>Anagkazo · Explore in 3D</title>
+    <style>
+      :root {
+        font:
+          15px -apple-system,
+          BlinkMacSystemFont,
+          "SF Pro Text",
+          system-ui,
+          sans-serif;
+        color: white;
+        background: #242427;
+        -webkit-font-smoothing: antialiased;
+        --ink: #19191c;
+        --line: rgba(20, 20, 30, 0.1);
+        --shine:
+          inset 0 1px 0 #ffffffb0, inset 0 0 0 0.85px #ffffff85,
+          0 4px 18px #15151a15, 0 1px 3px #15151a10;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      body {
+        overflow: hidden;
+      }
+      [hidden],
+      body.presenting :is(header, footer, #reticle, .tools, #tip, #versions),
+      body.presenting:after {
+        display: none !important;
+      }
+      canvas,
+      body:after {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:active {
+        cursor: grabbing;
+      }
+      body:after {
+        content: "";
+        pointer-events: none;
+        background: linear-gradient(
+          #11131869,
+          transparent 20%,
+          transparent 69%,
+          #101118a6
+        );
+        z-index: 1;
+      }
+      header,
+      footer,
+      #reticle,
+      .tools,
+      #tip,
+      #loading,
+      aside,
+      #versions {
+        position: fixed;
+        z-index: 2;
+      }
+      header,
+      footer {
+        left: 3%;
+        right: 3%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        pointer-events: none;
+        gap: 18px;
+      }
+      header {
+        top: max(24px, env(safe-area-inset-top));
+      }
+      footer {
+        bottom: max(28px, env(safe-area-inset-bottom));
+        align-items: flex-end;
+      }
+      button,
+      nav,
+      a {
+        pointer-events: auto;
+      }
+      button,
+      a {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        border: 0;
+        text-decoration: none;
+        background: none;
+        touch-action: manipulation;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #007aff;
+        outline-offset: 2px;
+      }
+      button,
+      nav,
+      .side,
+      .brand,
+      #versions,
+      #choices {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      button {
+        padding: 12px 18px;
+        border-radius: 32px;
+        font-size: 14px;
+        letter-spacing: -0.015em;
+        font-weight: 550;
+        justify-content: center;
+        transition:
+          background 0.18s,
+          transform 0.18s;
+      }
+      button:active {
+        transform: scale(0.97);
+      }
+      .brand {
+        font-size: clamp(20px, 2vw, 29px);
+        font-weight: 600;
+        letter-spacing: -0.052em;
+        text-shadow: 0 2px 14px #0005;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex-shrink: 0;
+      }
+      .brand svg {
+        width: 39px;
+        height: 39px;
+        stroke-width: 1.6;
+      }
+      #reticle {
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 25px;
+        height: 25px;
+        pointer-events: none;
+        filter: drop-shadow(0 1px 2px #0009) drop-shadow(0 0 1px #0007);
+      }
+      body:has(#panel:not([hidden]))
+        :is(#reticle, #versions, .tools, header nav, footer nav) {
+        visibility: hidden;
+      }
+      .glass,
+      .solid,
+      aside,
+      #tip,
+      #versions {
+        color: var(--ink);
+        background:
+          linear-gradient(145deg, #ffffff70, #ffffff22),
+          rgba(244, 244, 247, 0.43);
+        -webkit-backdrop-filter: blur(28px) saturate(135%);
+        backdrop-filter: blur(28px) saturate(135%);
+        box-shadow: var(--shine);
+        border-radius: 40px;
+      }
+      .solid {
+        background: rgba(255, 255, 255, 0.88);
+      }
+      .glass:hover:not(nav, .tools),
+      .solid:hover {
+        background: #fffffff5;
+      }
+      #menu,
+      #home,
+      #play {
+        height: 46px;
+      }
+      #play {
+        padding: 0 22px;
+      }
+      .mode,
+      #versions {
+        padding: 5px;
+        gap: 3px;
+      }
+      .mode button,
+      #choices button,
+      #showDesigns {
+        padding: 10px 14px;
+        font-size: 14px;
+      }
+      .mode button:hover,
+      .tools button:hover,
+      #choices button:hover,
+      #showDesigns:hover {
+        background: #ffffff65;
+      }
+      .mode button.on,
+      #choices button[aria-pressed="true"] {
+        background: #fffffff0;
+        box-shadow:
+          0 1px 5px #0001,
+          inset 0 1px 0 white;
+      }
+      .tools {
+        right: 3%;
+        top: 48%;
+        display: grid;
+        transform: translateY(-50%);
+        gap: 2px;
+        padding: 5px;
+      }
+      .tools button {
+        padding: 11px;
+      }
+      .tools svg {
+        width: 20px;
+        height: 20px;
+      }
+      #tip {
+        padding: 9px 14px;
+        pointer-events: none;
+        max-width: 280px;
+        font-size: 14px;
+        background: #fffc;
+        border-radius: 15px;
+      }
+      footer > div {
+        text-shadow: 0 1px 12px #0007;
+      }
+      h1 {
+        font-size: clamp(27px, 3vw, 47px);
+        line-height: 1.08;
+        letter-spacing: -0.048em;
+        text-wrap: balance;
+        max-width: 54vw;
+        font-weight: 600;
+      }
+      small {
+        display: block;
+        font-weight: 600;
+        font-size: 13px;
+        letter-spacing: -0.01em;
+      }
+      #eyebrow {
+        margin-bottom: 7px;
+        opacity: 0.9;
+      }
+      #hint {
+        margin-top: 10px;
+        font-size: 13px;
+        opacity: 0.9;
+      }
+      aside {
+        right: 18px;
+        top: 18px;
+        bottom: 18px;
+        width: min(392px, calc(100% - 36px));
+        z-index: 5;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        border-radius: 30px;
+        padding: 18px 16px 24px;
+        background:
+          linear-gradient(148deg, #ffffff63, #ffffff20 50%, #ffffff43),
+          rgba(242, 243, 247, 0.59);
+        -webkit-backdrop-filter: blur(42px) saturate(115%);
+        backdrop-filter: blur(42px) saturate(115%);
+        box-shadow:
+          var(--shine),
+          0 18px 64px #11121e24;
+        animation: open 0.23s ease-out;
+      }
+      @keyframes open {
+        from {
+          opacity: 0;
+          transform: translateX(14px) scale(0.985);
+        }
+      }
+      aside::-webkit-scrollbar,
+      #choices::-webkit-scrollbar {
+        display: none;
+      }
+      aside .side {
+        justify-content: space-between;
+        margin: 0 2px 6px 10px;
+      }
+      aside h2 {
+        font-size: 26px;
+        letter-spacing: -0.044em;
+        font-weight: 650;
+      }
+      aside #close {
+        background: #fff8;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border-radius: 50%;
+      }
+      aside #close svg {
+        width: 17px;
+        height: 17px;
+        stroke-width: 2.2;
+      }
+      aside #close:hover {
+        background: white;
+      }
+      aside small {
+        font-size: 14px;
+        color: #404044;
+        margin: 21px 10px 8px;
+        letter-spacing: -0.012em;
+      }
+      #places small:not(:first-child),
+      #resources > small {
+        border-top: 1px solid var(--line);
+        padding-top: 18px;
+        margin-top: 16px;
+      }
+      #places button,
+      aside a {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        font-size: 15px;
+        font-weight: 500;
+        line-height: 1.27;
+        letter-spacing: -0.018em;
+        text-align: left;
+        gap: 13px;
+        border-radius: 15px;
+        width: 100%;
+        padding: 9px 11px;
+      }
+      #places button[data-current],
+      #places button:hover,
+      aside a:hover {
+        background: #ffffff75;
+      }
+      #places button[data-current] {
+        box-shadow: inset 0 0 0 1px #ffffff55;
+      }
+      .room-no {
+        font-size: 12px;
+        font-weight: 550;
+        letter-spacing: -0.01em;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 29px;
+        height: 29px;
+        border-radius: 10px;
+        background: #ffffff61;
+        color: #39393e;
+        box-shadow: inset 0 0.75px 0 #ffffff70;
+        font-variant-numeric: tabular-nums;
+      }
+      .place-name em {
+        display: block;
+        font-weight: 450;
+        font-size: 12px;
+        font-style: normal;
+        opacity: 0.72;
+        margin-top: 2px;
+      }
+      #places button[data-current] .room-no {
+        background: #ffffffeb;
+        color: #17171a;
+      }
+      #instructions p {
+        line-height: 1.5;
+        font-size: 14px;
+        padding: 8px 10px;
+      }
+      #credits a {
+        font: inherit;
+        display: inline;
+        padding: 0;
+        text-decoration: underline;
+      }
+      #instructions #credits {
+        font-size: 12px;
+      }
+      #resources {
+        padding-bottom: 10px;
+      }
+      #versions {
+        transform: translate(-50%, -50%);
+        max-width: calc(100vw - 20px);
+        width: max-content;
+        padding: 5px;
+        gap: 4px;
+        top: 110px;
+        left: 50%;
+        flex-wrap: wrap;
+        justify-content: center;
+        border: 1px solid #ffffff80;
+        background: linear-gradient(135deg, #ffffff99, #f4f4f766);
+        box-shadow:
+          var(--shine),
+          0 6px 24px #13233524;
+        backdrop-filter: blur(24px) saturate(115%);
+        -webkit-backdrop-filter: blur(24px) saturate(115%);
+      }
+      #versions button {
+        white-space: nowrap;
+      }
+      #showDesigns {
+        gap: 8px;
+        height: 36px;
+        padding: 0 12px;
+      }
+      #showDesigns svg {
+        width: 17px;
+        height: 17px;
+      }
+      #showDesigns[aria-expanded="true"] #selectedDesign {
+        display: none;
+      }
+      #selectedDesign {
+        font-size: 12px;
+        padding: 3px 7px;
+        border-radius: 12px;
+        background: #ffffff9e;
+      }
+      #choices {
+        gap: 2px;
+        max-width: 100%;
+        overflow: auto;
+        scrollbar-width: none;
+      }
+      #choices button {
+        min-width: 36px;
+        min-height: 36px;
+        font-variant-numeric: tabular-nums;
+        padding: 6px 9px;
+      }
+      #choices button:first-child {
+        font-size: 13px;
+        padding: 6px 12px;
+      }
+      @media (max-width: 680px) {
+        #versions:has(#choices:not([hidden])) {
+          border-radius: 23px;
+          width: min(96vw, 400px);
+        }
+        #versions:has(#choices:not([hidden])) #showDesigns {
+          margin-right: auto;
+        }
+        #choices {
+          gap: 0;
+          justify-content: space-evenly;
+          width: 100%;
+        }
+        #choices button {
+          min-width: 0;
+          width: 9%;
+          flex: 1;
+          padding: 6px 0;
+          font-size: 13px;
+        }
+        #choices button:first-child {
+          position: absolute;
+          top: 4px;
+          right: 8px;
+          width: auto;
+          min-height: 32px;
+          padding-inline: 10px;
+          font-size: 13px;
+        }
+        #showDesigns {
+          height: 32px;
+        }
+      }
+      #loading {
+        inset: 0;
+        z-index: 7;
+        background: #1c1c1e;
+        display: grid;
+        align-content: center;
+        justify-content: center;
+        text-align: center;
+        padding: 25px;
+      }
+      #loading small {
+        font-size: 26px;
+        letter-spacing: -0.04em;
+      }
+      #message {
+        font-size: 15px;
+        opacity: 0.8;
+        margin-top: 9px;
+      }
+      #loading a {
+        margin-top: 18px;
+        text-decoration: underline;
+      }
+      @media (max-width: 940px) {
+        header {
+          top: max(16px, env(safe-area-inset-top));
+        }
+        .brand svg {
+          width: 32px;
+          height: 32px;
+        }
+        .brand {
+          gap: 6px;
+        }
+        header nav button span,
+        .mode span {
+          display: none;
+        }
+        #menu,
+        #lighting,
+        #photos,
+        #home {
+          padding: 12px;
+          height: 43px;
+        }
+        .mode button,
+        .tools button {
+          padding: 10px;
+        }
+        footer {
+          flex-direction: column;
+          align-items: start;
+          bottom: max(18px, env(safe-area-inset-bottom));
+          gap: 14px;
+        }
+        footer > nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        #play {
+          padding: 0 16px;
+          white-space: nowrap;
+        }
+        .mode {
+          flex: 1;
+          max-width: 235px;
+        }
+        .mode button {
+          flex: 1;
+        }
+        h1 {
+          max-width: 91vw;
+        }
+        #hint {
+          font-size: 12px;
+        }
+        #tip {
+          display: none;
+        }
+        .brand {
+          font-size: 17px;
+        }
+        header nav {
+          gap: 5px;
+        }
+
+        aside {
+          top: 10px;
+          right: 10px;
+          bottom: 10px;
+          width: min(398px, calc(100% - 20px));
+          padding: 16px 11px;
+        }
+      }
+      @media (max-width: 940px) and (orientation: portrait) {
+        .tools {
+          top: 76px;
+          transform: none;
+          grid-auto-flow: column;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      #lighting[aria-pressed="true"] .moon,
+      #lighting[aria-pressed="false"] .sun {
+        display: none;
+      }
+      @media (max-width: 440px) {
+        header {
+          gap: 6px;
+        }
+        header nav #lighting,
+        header nav #menu,
+        header nav #photos,
+        header nav #home {
+          padding: 10px;
+          height: 39px;
+        }
+        .brand {
+          white-space: nowrap;
+          font-size: 16px;
+        }
+      }
+      @media (max-width: 362px) {
+        .brand svg {
+          display: none;
+        }
+      }
+      #enterRoom{position:fixed;z-index:3;left:50%;bottom:max(112px,14vh);transform:translateX(-50%);white-space:nowrap;background:#fffc;box-shadow:var(--shine),0 6px 25px #1004}
+      body.presenting #enterRoom,#interior.clean :is(#roomControls,#roomHead){display:none}
+      #interior{width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#16130f;color:white;overflow:hidden}
+      #interior[open]{animation:reveal .45s ease}
+      #roomCanvas{outline:none;animation:reveal .75s ease}
+      @keyframes reveal{from{opacity:0}to{opacity:1}}
+      #roomHead,#roomControls{position:absolute;left:3%;right:3%;display:flex;gap:14px;align-items:center;justify-content:space-between;pointer-events:none}
+      #roomHead{top:max(20px,env(safe-area-inset-top))}
+      #roomName{font-weight:550;letter-spacing:-.02em;text-shadow:0 1px 8px black,0 1px 4px black;font-size:clamp(14px,1.3vw,21px);max-width:70%}
+      #roomControls{bottom:max(20px,env(safe-area-inset-bottom));justify-content:center}
+      #roomControls nav{padding:4px}
+      #roomControls{flex-wrap:wrap;gap:8px}
+      #roomControls button[aria-pressed="true"]{background:#fff9}
+      @media(max-width:640px){#roomControls{flex-direction:column-reverse}}
+      #roomControls button,#leaveRoom{white-space:nowrap;padding:12px 16px;font-size:14px}
+      #roomControls button:hover{background:#ffffff50}
+      #roomStatus{position:absolute;left:10%;right:10%;top:45%;text-align:center}
+      @media(max-width:940px){#enterRoom{bottom:max(180px,26vh)}}
+      @media(max-height:520px){#enterRoom{bottom:35%}#roomControls button,#leaveRoom{padding:9px 13px}}
+      @media(prefers-reduced-motion:reduce){#roomCanvas,#interior[open]{animation:none}}
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="scene"
+      aria-label="Anagkazo interactive 3D tour"
+    ></canvas>
+    <svg id="reticle" aria-hidden="true" hidden viewBox="0 0 26 26">
+      <path d="M2 13h5m12 0h5M13 2v5m0 12v5" stroke-linecap="round" />
+      <circle cx="13" cy="13" r="1.6" fill="currentColor" stroke="none" />
+    </svg>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 48 44">
+          <path
+            d="M2 39h44M5 35V15h7v20m3 0V8h7v27m4 0V8h7v27m3 0V15h7v20M5 15V9m7 6V9m3-1V2m7 6V2m4 6V2m7 6V2m3 13V9m7 6V9M5 23h7m3-7h7m4 0h7m3 7h7"
+          /></svg
+        >Anagkazo
+      </div>
+      <nav>
+        <button
+          id="photos"
+          class="glass"
+          title="View design photographs"
+          aria-label="Design photographs"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+            <circle cx="12" cy="13" r="4" /></svg
+          ><span>Photos</span>
+        </button>
+        <button
+          id="home"
+          title="Return to aerial overview"
+          aria-label="Overview"
+          class="glass"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="m2 9 10-6 10 6-10 6zM2 14l10 6 10-6" /></svg
+          ><span>Overview</span>
+        </button>
+        <button
+          id="menu"
+          class="solid"
+          aria-label="Destinations"
+          aria-expanded="false"
+        >
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg
+          ><span>Destinations</span>
+        </button>
+        <button
+          class="glass"
+          id="lighting"
+          title="Switch to night"
+          aria-label="Night lighting"
+          aria-pressed="false"
+        >
+          <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M20.9 14.4A9.2 9.2 0 0 1 9.6 3.1 9.15 9.15 0 1 0 20.9 14.4Z"
+            />
+          </svg>
+          <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.3" />
+            <path
+              d="M12 1v2.9m0 16.2V23M1 12h2.9m16.2 0H23M4.2 4.2l2 2m11.6 11.6 2 2M4.2 19.8l2-2M17.8 6.2l2-2"
+            />
+          </svg>
+          <span>Night</span>
+        </button>
+      </nav>
+    </header>
+    <div class="tools glass">
+      <button id="plus" aria-label="Move closer" title="Move closer">
+        <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></svg>
+      </button>
+      <button id="minus" aria-label="Zoom out" title="Zoom out">
+        <svg viewBox="0 0 24 24"><path d="M4 12h16" /></svg>
+      </button>
+      <button
+        id="help"
+        aria-label="Controls and credits"
+        title="Controls and credits"
+      >
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 3h.01" />
+        </svg>
+      </button>
+    </div>
+    <div id="versions" role="group" aria-label="Facade designs" hidden>
+      <button id="showDesigns" aria-expanded="false" aria-controls="choices">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 5h7v6H3zM14 5h7v6h-7zM3 15h7v5H3zM14 15h7v5h-7z" />
+        </svg>
+        Facade options <span id="selectedDesign"></span>
+      </button>
+      <div id="choices" hidden></div>
+    </div>
+    <button class="glass" id="enterRoom" hidden>Enter room</button>
+    <dialog id="interior" aria-labelledby="roomName">
+      <canvas id="roomCanvas" tabindex="0" aria-label="Drag to look, use arrow keys or scroll to walk"></canvas>
+      <div id="roomStatus" role="status"></div>
+      <div id="roomHead"><button class="glass" id="leaveRoom">Exit room</button><div id="roomName"></div></div>
+      <div id="roomControls" hidden><nav class="glass"><button id="backUp">Step back</button><button id="recenter">Full view</button><button id="approach">Closer</button></nav>
+        <nav class="glass" id="modelTools" hidden>
+          <button id="inspectFigure" aria-pressed="false" title="Drag to turn around the sculpture, scroll to zoom">Inspect 3D</button>
+          <button id="roomVersion">View original</button>
+        </nav>
+      </div>
+    </dialog>
+    <footer>
+      <div>
+        <small id="eyebrow">Steps to the Anointing</small>
+        <h1 id="name">Open courtyard</h1>
+        <p id="hint">Drag to look around · Use arrow keys to walk and turn</p>
+      </div>
+      <nav>
+        <nav class="glass mode">
+          <button
+            id="walk"
+            class="on"
+            title="Walk at eye level"
+            aria-label="Walk"
+          >
+            <svg viewBox="0 0 24 24">
+              <circle cx="14" cy="4" r="2" />
+              <path
+                d="m5 13 3-4 5-1-2 6 4 2 1 5m-5-7-2 4-4 3m8-13 3 4 4 1"
+              /></svg
+            ><span>Walk</span>
+          </button>
+          <button
+            id="orbit"
+            title="Orbit the point in the middle of this view"
+            aria-label="Orbit"
+          >
+            <svg viewBox="0 0 24 24">
+              <ellipse
+                cx="12"
+                cy="12"
+                rx="10"
+                ry="5"
+                transform="rotate(-30 12 12)"
+              />
+              <circle cx="12" cy="12" r="2" /></svg
+            ><span>Orbit</span>
+          </button>
+          <button id="fly" title="Free flight" aria-label="Fly">
+            <svg viewBox="0 0 24 24">
+              <path d="m3 10 18-7-7 18-3-8zM11 13 21 3" /></svg
+            ><span>Fly</span>
+          </button>
+        </nav>
+        <button id="play" class="solid">
+          <svg viewBox="0 0 24 24">
+            <path d="M6 4v16l14-8z" fill="currentColor" /></svg
+          ><span>Start tour</span>
+        </button>
+      </nav>
+    </footer>
+    <aside id="panel" hidden>
+      <div class="side">
+        <h2 id="heading">Destinations</h2>
+        <button id="close" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg>
+        </button>
+      </div>
+      <button id="restartTour" class="solid" hidden>Restart tour</button>
+      <div id="places"></div>
+      <div id="instructions" hidden>
+        <small>Explore</small>
+        <p>
+          Orbit turns around the centre of your view. Drag to rotate, right-drag
+          or Shift-drag to pan, and scroll or pinch to zoom. Click a building to
+          see its full frontage.
+        </p>
+        <p>
+          In Fly, drag up to go forward, down to reverse and sideways to turn.
+          Right-drag or Shift-drag to look around. E raises you and Q lowers
+          you.
+        </p>
+        <p>
+          Use the up and down keys to move and left and right to turn. Hold
+          forward with either turn key to steer. W and S move forward and back,
+          A and D step sideways. Hold Shift to move faster. In Walk, drag to
+          look around. Press F to visit the building in the crosshair, or V to
+          hide the crosshair.
+        </p>
+        <p>
+          Scroll back, pinch or hold − for a wider view. Reverse the gesture to
+          return. Walk at a rooftop or the overview takes you to the courtyard.
+        </p>
+        <p>
+          Press Space to start, pause or resume the tour. Explore freely and
+          choose Resume tour to return to the same point. To start over, choose
+          Restart tour in Destinations. Press H to return to the aerial view.
+          Press P to hide or show the controls for a presentation. Escape brings
+          them back.
+        </p>
+        <small>Compare designs</small>
+        <p>
+          Visit Steps to God’s Presence Library and open Facade options. Choose
+          1–10 to compare designs or Original to see the earlier entrance.
+          Switch between Night and Day in the top right. This browser remembers
+          both choices.
+        </p>
+        <small>About this model</small>
+        <p>
+          Centre for Historical Research into World Evangelism and Global
+          Missions (CHRIWEGM). The tower heights, older campus, stair dimensions
+          and landscaping are estimates. The plaster and walnut finishes use
+          AI-generated textures based on the design references. Choose Enter room at any numbered exhibit except the chapel. Drag to turn, scroll or use arrows to walk, and press Escape to exit. In the Wilderness, choose Inspect 3D and drag to circle the sculpture. View original restores the image-based relief used in the other rooms.
+        </p>
+        <p id="credits">
+          Surroundings ©
+          <a href="https://www.openstreetmap.org/copyright"
+            >OpenStreetMap contributors</a
+          >. Elevation from NASA SRTM. Canopy estimated using Esri World
+          Imagery. Sky, foliage and scanned materials from
+          <a href="https://polyhaven.com/">Poly Haven</a>.
+        </p>
+      </div>
+      <div id="resources">
+        <small>Design studies</small>
+        <a href="photos.html?v=gallery3">All design photographs</a>
+        <a href="photos.html?v=gallery3#interiors">Museum interiors</a>
+        <a href="photos.html?v=gallery3#presence"
+          >Steps to God’s Presence · 10 options</a
+        >
+        <a href="photos.html?v=gallery3#scripture">Scripture studies</a>
+        <a href="mockups.html">Room mockups</a>
+        <a hidden id="compareWall" href="?visit=24&amp;wall=1"
+          >Preview the entrance wall</a
+        >
+        <small>More</small
+        ><a href="Campus flythrough.mp4?v=gallery3" target="_blank"
+          >Watch the flythrough</a
+        ><a href="AI finish study.png" target="_blank">AI finish study</a
+        ><a href="stills.html" target="_blank">Original layout studies</a
+        ><a href="Numbered site plan.png" target="_blank">Numbered site plan</a
+        ><a href="daylight2.jpg" target="_blank">Blender daylight render</a>
+      </div>
+    </aside>
+    <div id="tip" hidden></div>
+    <div id="loading">
+      <small>Anagkazo</small>
+      <div id="message">Preparing the 3D campus…</div>
+      <a href="stills.html" hidden>Open layout images</a>
+    </div>
+    <script src="world.js?v=43c1b5acda"></script>
+    <script src="gl.js?v=629502e7ad"></script>
+    <script src="designs.js?v=43fe2274c0"></script>
+    <script src="rooms.js?v=c5463e1ac9"></script>
+    <script src="tour.js?v=5c2f7937c0"></script>
+  </body>
+</html>
