@@ -46,7 +46,11 @@ function createStream(manifest, gpu, base, tune) {
   const library = [null, null];
   let shell = null,
     active = 0,
-    dirty = true;
+    dirty = true,
+    shapesAt = null; // where the camera was when the far tree shapes were last chosen
+  // Trees dissolve into their far shapes over the last stretch before LOD1 ends, and the shapes dissolve
+  // into the haze far out: [stand-ins start to go, gone, shapes start to go, gone] in metres.
+  const fade = () => [tune.lod1[0] * 0.72, tune.lod1[0] * 0.92, tune.farTrees * 0.75, tune.farTrees];
   const counters = { fetched: 0, bytes: 0, freed: 0, peak0: 0 };
 
   const ready = must(() => get(base + manifest.lod2.f)).then((bytes) => {
@@ -132,22 +136,33 @@ function createStream(manifest, gpu, base, tune) {
         load(t, t.want);
       }
     }
+    const merge = (runs, first, n, block) => {
+      const last = runs[runs.length - 1];
+      if (last && last[0] + last[1] === first && last[2] === block) last[1] += n;
+      else if (n) runs.push([first, n, block]);
+    };
     if (dirty && shell) {
       // Merge the shell ranges of every tile still shown coarse into as few draws as possible.
-      const merge = (runs, first, n) => {
-        const last = runs[runs.length - 1];
-        if (last && last[0] + last[1] === first) last[1] += n;
-        else if (n) runs.push([first, n]);
-      };
       shell.runs = [];
-      shell.blobRuns = shell.protos.map(() => []);
-      for (const t of tiles) {
-        if (t.shown < 2) continue;
-        merge(shell.runs, t.l2[0], t.l2[1]);
-        for (const [p, first, n] of t.l2x) merge(shell.blobRuns[p], first, n);
-      }
+      for (const t of tiles) if (t.shown === 2) merge(shell.runs, ...t.l2);
       dirty = false;
       gpu.changed();
+    }
+    if (shell && (!shapesAt || Math.hypot(eye[0] - shapesAt[0], eye[1] - shapesAt[1], eye[2] - shapesAt[2]) > 24)) {
+      // Far tree shapes are drawn whatever level their tile is at (the shader hides the near ones);
+      // only tiles wholly inside the near limit or beyond the haze limit are left out.
+      const [near, , , far] = fade();
+      shapesAt = eye.slice();
+      const before = shell.shapeRuns.map((runs) => runs.join());
+      shell.shapeRuns = shell.protos.map(() => []);
+      for (const t of tiles) {
+        if (!t.l2x.length) continue;
+        const d = distance(t.box, eye),
+          reach = d + Math.hypot(t.box[3] - t.box[0], t.box[4] - t.box[1], t.box[5] - t.box[2]);
+        if (d > far + 24 || reach < near - 24) continue;
+        for (const [p, first, n] of t.l2x) merge(shell.shapeRuns[p], first, n);
+      }
+      if (shell.shapeRuns.some((runs, k) => runs.join() !== before[k])) gpu.changed();
     }
     counters.peak0 = Math.max(counters.peak0, loaded(0).length);
   }
@@ -159,7 +174,7 @@ function createStream(manifest, gpu, base, tune) {
     counters,
     tiles,
     tune,
-    scene: () => ({ shell, tiles: streamed.filter((t) => t.shown < 2).map((t) => ({ mesh: t.mesh[t.shown], box: t.box })) }),
+    scene: () => ({ shell, fade: fade(), tiles: streamed.filter((t) => t.shown < 2).map((t) => ({ mesh: t.mesh[t.shown], box: t.box })) }),
     get busy() {
       return active > 0 || streamed.some((t) => t.want < 2 && !t.mesh[t.want]);
     },

@@ -48,7 +48,9 @@ let keys = new Set(),
   turnRate = 0;
 const frames = [];
 let frameMs = 16.7,
-  drawMs = 0;
+  drawMs = 0,
+  slow = 0,
+  quality = 1;
 
 // ---------- ground ----------
 const topAt = (x, y) => (ground ? ground.floor(x, y, Infinity) : -Infinity);
@@ -386,6 +388,7 @@ function readout() {
     `Tiles      LOD0 ${stream.loaded(0).length}   LOD1 ${stream.loaded(1).length}   LOD2 shell (${coarse} of ${stream.tiles.length} tiles coarse)\n` +
     `Drawing    ${s.draws} calls   ${(s.tris / 1e6).toFixed(2)} M triangles   ${s.seen} tiles in view\n` +
     `Frame      ${frameMs.toFixed(1)} ms   draw ${drawMs.toFixed(1)} ms   detail in memory ${(stream.memory() / 1048576).toFixed(1)} MB\n` +
+    `Picture    ${canvas.width} x ${canvas.height}   ${gpu.samples} samples   ${gpu.reversed ? "float" : "24-bit"} depth   lighter mode ${CAMPUS.lite}\n` +
     `Streaming  ${stream.counters.fetched} loaded   ${stream.counters.freed} released` +
     (stream.busy ? "   loading…" : "");
 }
@@ -396,6 +399,14 @@ function tick(time) {
   const dt = Math.min((time - before) / 1000, 0.1);
   if (rendered) {
     frameMs += (time - before - frameMs) * 0.1;
+    // If the picture keeps taking two screen refreshes or more, render fewer pixels. One way only:
+    // ponytail: no climbing back when the load eases; reload the page for full size.
+    slow = frameMs > 30 ? slow + 1 : 0;
+    if (slow > 90 && quality > 0.6) {
+      gpu.quality((quality *= 0.8));
+      slow = 0;
+      dirty = true;
+    }
     frames.push(time - before);
     if (frames.length > 4000) frames.shift();
   }
@@ -514,9 +525,53 @@ function tick(time) {
       return !!ground;
     },
     goto: (pos, target, seconds) => (modeTo("fly"), flyTo(look(pos, target), null, seconds)),
+    // Stand at eye height on whatever is at (x, y), looking toward a point: for repeatable screenshots.
+    stand(x, y, target, lift = 0) {
+      const pos = [x, y, (isFinite(topAt(x, y)) ? topAt(x, y) : 0) + NAV.eye + lift];
+      flight = null;
+      modeTo("fly");
+      camera = look(pos, target.length === 3 ? target : [...target, pos[2]]);
+      dirty = true;
+    },
     walkFrom: (x, y) => ((camera.pos = [x, y, topAt(x, y) + 30]), switchMode("fly"), switchMode("walk")),
     moveBy,
     stats: () => ({ lod0: stream.loaded(0).length, lod1: stream.loaded(1).length, draws: gpu.stats.draws, tris: gpu.stats.tris, frame: frameMs, busy: stream.busy, ...stream.counters }),
+    nudge: (v) => ((camera.pos = add(camera.pos, v)), (dirty = true)),
+    // Flicker check: draw the view twice, the second time from a hair's breadth to one side (far too
+    // little to move anything on screen), and report the largest change in any 16-pixel block, 0..255.
+    // Surfaces fighting for the same depth swap pixels between two such frames; steady ones do not.
+    // `box` (x0, y0, z0, x1, y1, z1 in metres) limits the check to where that part of the world appears.
+    flicker(step = 2e-6, box = null) {
+      const v = view(),
+        scene = stream.scene(),
+        grab = () => (gpu.draw(v, scene), gpu.read());
+      const a = grab();
+      const window = [1, 1, 0, 0]; // left, top, right, bottom as fractions of the picture
+      if (box)
+        for (let k = 0; k < 8; k++) {
+          const p = sub([box[k & 1 ? 3 : 0], box[k & 2 ? 4 : 1], box[k & 4 ? 5 : 2]], v.pos);
+          const d = Math.max(0.01, p[0] * v.forward[0] + p[1] * v.forward[1] + p[2] * v.forward[2]);
+          const x = 0.5 + (p[0] * v.right[0] + p[1] * v.right[1] + p[2] * v.right[2]) / d / v.ax / 2,
+            y = 0.5 + (p[0] * v.up[0] + p[1] * v.up[1] + p[2] * v.up[2]) / d / v.ay / 2;
+          window[0] = Math.min(window[0], x), window[1] = Math.min(window[1], y), window[2] = Math.max(window[2], x), window[3] = Math.max(window[3], y);
+        }
+      const inside = (x, y) => !box || (x >= window[0] * a.width && x + 16 <= window[2] * a.width && y >= window[1] * a.height && y + 16 <= window[3] * a.height);
+      v.pos = add(v.pos, mul(add(v.right, v.forward), step * Math.max(10, v.focus)));
+      const b = grab();
+      dirty = true;
+      let worst = 0,
+        where = [0, 0];
+      for (let y = 0; y + 16 <= a.height; y += 16)
+        for (let x = 0; x + 16 <= a.width; x += 16) {
+          if (!inside(x, y)) continue;
+          let sum = 0;
+          for (let j = 0; j < 16; j++)
+            for (let i = 0, at = ((y + j) * a.width + x) * 4; i < 64; i++, at++) sum += Math.abs(a.data[at] - b.data[at]);
+          if (sum / 768 > worst) (worst = sum / 768), (where = [x / a.width, 1 - y / a.height]);
+        }
+      this.flickerAt = where; // as fractions of the window, from the top left
+      return worst;
+    },
     bench(count = 30) {
       const scene = stream.scene(),
         v = view(),
