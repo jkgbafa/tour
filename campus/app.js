@@ -67,6 +67,16 @@ function focusDistance(view) {
 }
 const inWorld = (p) =>
   p[0] > manifest.bounds[0] - 200 && p[0] < manifest.bounds[3] + 200 && p[1] > manifest.bounds[1] - 200 && p[1] < manifest.bounds[4] + 200 && p[2] < NAV.top;
+// Travel speed, set by the owner with the - / + pill or [ and ] (asked for 20 Dec: "faster or slower when I press forward").
+const PACES = [0.25, 0.5, 1, 2, 4, 8];
+let travel = PACES.includes(+localStorage.getItem("campus-pace")) ? +localStorage.getItem("campus-pace") : 1;
+function setPace(step) {
+  travel = PACES[clamp(PACES.indexOf(travel) + step, 0, PACES.length - 1)];
+  localStorage.setItem("campus-pace", travel);
+  $("pace-value").textContent = (travel < 1 ? (travel === 0.25 ? "¼" : "½") : travel) + "×";
+  $("pace-slower").disabled = travel === PACES[0];
+  $("pace-faster").disabled = travel === PACES[PACES.length - 1];
+}
 function moveBy(v) {
   // One axis at a time so a diagonal move slides along a wall instead of stopping.
   const count = Math.max(1, Math.ceil(Math.hypot(...v) / 0.25));
@@ -128,7 +138,7 @@ function modeTo(m) {
   const touch = matchMedia("(pointer:coarse)").matches;
   $("hint").textContent = touch
     ? { orbit: "Drag to orbit · Pinch to zoom", fly: "Drag up to advance · Drag sideways to turn · Pinch to move", walk: "Drag to look · Hold + or − to move" }[m]
-    : { orbit: "Drag to orbit · Scroll to zoom · Right-drag to pan", fly: "Drag up to advance · Right-drag to look · E / Q for height", walk: "Drag to look around · Arrow keys to walk and turn" }[m];
+    : { orbit: "Drag to orbit · Scroll to zoom · Right-drag to pan", fly: "Drag up to advance · Right-drag to look · E / Q for height · [ ] speed", walk: "Drag to look around · Arrow keys to walk and turn · [ ] speed" }[m];
 }
 function switchMode(next) {
   resetMotion();
@@ -267,7 +277,7 @@ function listPlaces() {
 function zoom(amount) {
   if (flight) return;
   if (mode === "orbit") return orbit(camera.yaw, camera.pitch, clamp(radius * Math.exp(amount), 2, 2500));
-  const speed = mode === "walk" ? 5 : clamp(heightAbove(camera.pos) * 0.9, 8, 140);
+  const speed = (mode === "walk" ? 5 : clamp(heightAbove(camera.pos) * 0.9, 8, 140)) * travel;
   moveBy(mul(mode === "walk" ? levelForward() : basis(camera).forward, -amount * speed));
 }
 canvas.oncontextmenu = (e) => e.preventDefault();
@@ -310,7 +320,7 @@ canvas.onpointermove = (e) => {
   } else if (mode === "fly" && !mouse.pan) {
     // Ignore a little cross-axis noise from a mostly straight trackpad drag.
     if (Math.abs(x) > Math.abs(y) * 0.14) camera.yaw += x * 0.004;
-    if (Math.abs(y) > Math.abs(x) * 0.14) moveBy(mul(levelForward(), (-y * clamp(heightAbove(camera.pos) * 0.9, 14, 260)) / innerHeight));
+    if (Math.abs(y) > Math.abs(x) * 0.14) moveBy(mul(levelForward(), (-y * clamp(heightAbove(camera.pos) * 0.9, 14, 260) * travel) / innerHeight));
     dirty = true;
   } else {
     camera.yaw += x * 0.004;
@@ -357,6 +367,8 @@ window.onkeydown = (e) => {
   if (e.code === "KeyI") return void ($("stats").hidden = !$("stats").hidden);
   if (e.code === "KeyP") return void (panel(), document.body.classList.toggle("presenting"));
   if (e.code === "KeyH") return visit(places.find((p) => p.home)?.id);
+  if (e.code === "BracketLeft" || e.code === "Minus" || e.code === "NumpadSubtract") return void (e.preventDefault(), setPace(-1));
+  if (e.code === "BracketRight" || e.code === "Equal" || e.code === "NumpadAdd") return void (e.preventDefault(), setPace(1));
   if (!/^(Arrow(Up|Down|Right|Left)|Key[WASDEQ]|Shift(Left|Right))$/.test(e.code)) return;
   e.preventDefault();
   cancel();
@@ -375,6 +387,9 @@ $("menu").onclick = () => panel(true);
 $("help").onclick = () => panel(true, true);
 $("close").onclick = () => panel();
 for (const id of ["walk", "fly", "orbit"]) $(id).onclick = () => switchMode(id);
+$("pace-slower").onclick = () => setPace(-1);
+$("pace-faster").onclick = () => setPace(1);
+setPace(0);
 
 // ---------- frame ----------
 function view() {
@@ -465,7 +480,7 @@ function tick(time) {
       add(mul(levelForward(), down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown")), mul(basis(camera).right, down("KeyD") - down("KeyA"))),
       [0, 0, mode === "fly" ? down("KeyE") - down("KeyQ") : 0],
     );
-    const speed = (mode === "walk" ? NAV.walk : clamp(heightAbove(camera.pos) * 0.6, 5, 90)) * (down("ShiftLeft", "ShiftRight") ? 2.5 : 1);
+    const speed = (mode === "walk" ? NAV.walk : clamp(heightAbove(camera.pos) * 0.6, 5, 90)) * (down("ShiftLeft", "ShiftRight") ? 2.5 : 1) * travel;
     const length = Math.hypot(...motion);
     velocity = mix(velocity, mul(motion, speed / Math.max(1, length)), 1 - Math.exp(-dt * (length ? 14 : 28)));
     moveBy(mul(velocity, dt));

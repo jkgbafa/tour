@@ -174,6 +174,21 @@
       .tools button:hover {
         background: #ffffff65;
       }
+      .pace {
+        align-items: center;
+        margin-left: auto;
+        pointer-events: auto;
+      }
+      .pace span {
+        min-width: 34px;
+        text-align: center;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .pace button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
       .mode button.on {
         background: #fffffff0;
         box-shadow:
@@ -407,6 +422,9 @@
         .mode {
           max-width: 235px;
         }
+        .pace {
+          margin-left: 0;
+        }
         h1 {
           max-width: 91vw;
         }
@@ -487,6 +505,15 @@
         <h1 id="name">Anagkazo</h1>
         <p id="hint"></p>
       </div>
+      <nav class="glass mode pace" aria-label="Travel speed">
+        <button id="pace-slower" aria-label="Slower" title="Slower  [">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+        </button>
+        <span id="pace-value" aria-live="polite" title="Travel speed">1×</span>
+        <button id="pace-faster" aria-label="Faster" title="Faster  ]">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+        </button>
+      </nav>
       <nav class="glass mode" aria-label="Navigation mode">
         <button id="walk" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -551,6 +578,6 @@
     <script src="codec.js?v=fcb27dd511"></script>
     <script src="gl.js?v=158da420b2"></script>
     <script src="stream.js?v=9236f131ed"></script>
-    <script src="app.js?v=b1a4d716de"></script>
+    <script src="app.js?v=c55d75004f"></script>
   </body>
 </html>
