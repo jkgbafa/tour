@@ -100,7 +100,7 @@ uniform vec3 uEye,uLx,uLy,uSunC,uSkyC,uGroundC;uniform float uThin;
 uniform sampler2DArray uTex,uNrm;
 uniform sampler2DShadow uSh0,uSh1;
 uniform vec4 uCas0,uCas1,uCasD,uFade;
-uniform vec2 uFog;uniform int uReady,uGlass,uCoverage,uShell;
+uniform vec2 uFog;uniform int uReady,uRelief,uGlass,uCoverage,uShell;
 out vec4 color;` +
     SKY +
     TONE +
@@ -112,25 +112,33 @@ float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 float pcf(sampler2DShadow m,vec3 q,float t){float s=0.;
   for(int x=0;x<${TAPS};x++)for(int y=0;y<${TAPS};y++)s+=texture(m,q+vec3((vec2(x,y)-${((TAPS - 1) / 2).toFixed(1)})*t,0.));
   return s/${(TAPS * TAPS).toFixed(1)};}
+// Foliage is all fine detail and there is a lot of it on screen: four comparisons do there.
+float pcf4(sampler2DShadow m,vec3 q,float t){
+  return (texture(m,q+vec3(-.5,-.5,0.)*t)+texture(m,q+vec3(.5,-.5,0.)*t)+texture(m,q+vec3(-.5,.5,0.)*t)+texture(m,q+vec3(.5,.5,0.)*t))*.25;}
 // Two sun cascades in the sun's own frame: a sharp one round the viewer and a wide one beyond it.
 float sunlight(vec3 p,vec3 ng,float lift){
+  bool few=lift>0.;
   float slope=1.-abs(dot(ng,uSun));
   vec3 n=dot(ng,uSun)<0.?-ng:ng;
+  vec3 p0=p+n*(uCas0.w*uCasD.z*2.4+lift);
+  vec3 s0=vec3(dot(p0,uLx),dot(p0,uLy),dot(p0,uSun));
+  vec3 a=vec3((s0.xy-uCas0.xy)/uCas0.w,-(s0.z-uCas0.z)/uCasD.x);
+  float ea=max(abs(a.x),abs(a.y)),near=1.;
+  bool sharp=ea<1.&&abs(a.z)<1.;
+  if(sharp){
+    vec3 q=a*.5+.5;q.z-=uCas0.w*uCasD.z*(.5+1.6*slope)/uCasD.x;
+    near=few?pcf4(uSh0,q,uCasD.z):pcf(uSh0,q,uCasD.z);
+    if(ea<=.8)return near; // well inside the sharp cascade: the wide one is not needed at all
+  }
   vec3 p1=p+n*(uCas1.w*uCasD.w*2.6+lift);
   vec3 s1=vec3(dot(p1,uLx),dot(p1,uLy),dot(p1,uSun));
   vec3 b=vec3((s1.xy-uCas1.xy)/uCas1.w,-(s1.z-uCas1.z)/uCasD.y);
   float eb=max(abs(b.x),abs(b.y)),far=1.;
   if(eb<1.&&abs(b.z)<1.){
     vec3 q=b*.5+.5;q.z-=uCas1.w*uCasD.w*(.6+1.8*slope)/uCasD.y;
-    far=mix(pcf(uSh1,q,uCasD.w),1.,smoothstep(.86,1.,eb));
+    far=mix(few?pcf4(uSh1,q,uCasD.w):pcf(uSh1,q,uCasD.w),1.,smoothstep(.86,1.,eb));
   }
-  vec3 p0=p+n*(uCas0.w*uCasD.z*2.4+lift);
-  vec3 s0=vec3(dot(p0,uLx),dot(p0,uLy),dot(p0,uSun));
-  vec3 a=vec3((s0.xy-uCas0.xy)/uCas0.w,-(s0.z-uCas0.z)/uCasD.x);
-  float ea=max(abs(a.x),abs(a.y));
-  if(ea>=1.||abs(a.z)>=1.)return far;
-  vec3 q=a*.5+.5;q.z-=uCas0.w*uCasD.z*(.5+1.6*slope)/uCasD.x;
-  return mix(pcf(uSh0,q,uCasD.z),far,smoothstep(.8,1.,ea));
+  return sharp?mix(near,far,smoothstep(.8,1.,ea)):far;
 }
 vec3 reflection(vec3 r,float rough){
   return skyColor(r,textureLod(uPano,panoUV(r),1.5+rough*7.).rgb);
@@ -140,10 +148,13 @@ void main(){
   vec3 n=ng,v=uEye-vP;float dist=length(v);v/=dist;
   vec3 albedo=vM0.rgb;float rough=vM0.a,metal=vM2.z,cutout=vM3.y,alpha=1.;
   int layer=int(vM2.x),uvLayer=int(vM3.x),flags=int(vM3.z),relief=int(vM3.w);bool leaf=(flags&1)==1;
-  // Parts thinner than a pixel (roof ribs, rails, joints) shimmer: dissolve them before that.
-  if(vThin.x>0.){float reach=vThin.x*.01*uThin;alpha=clamp((reach-dist)/(.4*reach),0.,1.);}
+  // Parts about a pixel wide (roof ribs, rails, joints) break into dashes and crawl: dissolve them before that.
+  // They fade between about two pixels wide and uThin's limit, with a little noise so the few coverage levels do not band.
+  if(vThin.x>0.){float reach=vThin.x*.01*uThin;alpha=clamp((reach-dist)/(.4*reach)+(hash(gl_FragCoord.xy)-.5)*.2,0.,1.);}
   // Trees hand over to their far shapes across a band of distance instead of popping.
   if(leaf)alpha*=uShell==1?vThin.y:1.-smoothstep(mix(uFade.x,uFade.y,.5),uFade.y,dist);
+  // A cut-out whose image has not arrived would draw as solid cards: leave it out until it has.
+  if(cutout>0.&&(uvLayer<0||(uReady>>uvLayer&1)==0))discard;
   if(uvLayer>=0&&(uReady>>uvLayer&1)==1){
     vec4 t=texture(uTex,vec3(vUV,float(uvLayer)));
     albedo=t.rgb;
@@ -170,7 +181,7 @@ void main(){
     t=mix(t,sqrt(t*wide)*1.02,smoothstep(50.,220.,dist)*.6);
     t=mix(vec3(dot(t,vec3(.2126,.7152,.0722))),t,vM1.a)*vM1.rgb;
     albedo=t*(.9+.2*(.6*noise(st*.33)+.4*noise(st*1.7+7.)));
-    if(relief>=0){
+    if(relief>=0&&(uRelief>>relief&1)==1){
       // The scan's own relief: it turns the normal and darkens what sits down in the joints.
       vec2 r=textureGrad(uNrm,vec3(st*k,float(relief)),sx*k,sy*k).rg*2.-1.;
       float near=1.-smoothstep(60.,180.,dist);
@@ -196,9 +207,10 @@ void main(){
   float al=max(rough*rough,.02),d=nh*nh*(al*al-1.)+1.;
   vec3 fres=f0+(1.-f0)*pow(1.-max(dot(h,v),0.),5.);
   vec3 spec=fres*min(al*al/(3.1416*d*d),40.)*.25*max(ndl,0.)*lit*uSunC;
-  vec3 mirror=reflection(reflect(-v,n),rough);
+  // Leaves take no mirror reflection, and there are a great many leaf fragments: skip the lookup for them.
+  vec3 mirror=leaf?vec3(0.):reflection(reflect(-v,n),rough);
   vec3 env=mirror*(f0+(max(vec3(1.-rough),f0)-f0)*pow(1.-nv,5.))*(1.-rough)*(1.-rough)*cavity;
-  vec3 c=albedo*(1.-metal)*(uSunC*direct*mix(1.,cavity,.5)+sky)+spec+(leaf?vec3(0.):env);
+  vec3 c=albedo*(1.-metal)*(uSunC*direct*mix(1.,cavity,.5)+sky)+spec+env;
   if(uGlass==1){
     float fr=.08+.92*pow(1.-nv,5.);
     c=mix(albedo*.12*(uSkyC+uSunC*.2),mirror,fr)+spec*3.;
@@ -224,7 +236,7 @@ precision highp float;precision highp int;precision highp sampler2DArray;
 in vec2 vUV;in float vFar;flat in vec2 vCut;uniform sampler2DArray uTex;uniform int uReady;uniform vec4 uFade;
 void main(){
   if(vFar>uFade.y)discard;
-  int l=int(vCut.x);if(vCut.y>0.&&l>=0&&(uReady>>l&1)==1&&texture(uTex,vec3(vUV,vCut.x)).a<vCut.y)discard;
+  int l=int(vCut.x);if(vCut.y>0.&&(l<0||(uReady>>l&1)==0||texture(uTex,vec3(vUV,vCut.x)).a<vCut.y))discard;
 }`;
   const screenVS = `#version 300 es
 out vec2 vS;
@@ -362,86 +374,111 @@ void main(){
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
-  const texSize = look.textureSize || (coarse ? 512 : 1024);
+  const texSize = (look.textureSize || (coarse ? 512 : 1024)) > 768 ? 1024 : 512; // the two sizes the site is staged with
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
-  function array(unit, format, size, layers, fill) {
+  // Storage only: no layer is sampled before its image has arrived (the shaders check `ready`), so nothing
+  // is filled in here. Filling 21 layers with a placeholder used to be the longest task of the page load.
+  function array(unit, format, size, layers) {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, format, size, size, layers);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, coarse ? 4 : 8);
-    const flat = new Uint8Array(size * size * 4);
-    for (let i = 0; i < flat.length; i += 4) flat.set(fill, i);
-    for (let l = 0; l < layers; l++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, flat);
-    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   }
   const reliefs = look.relief ? manifest.normals : [];
-  array(U.TEX, gl.SRGB8_ALPHA8, texSize, Math.max(1, manifest.textures.length), [128, 128, 128, 255]);
-  array(U.NRM, gl.RGBA8, reliefs.length ? texSize : 4, Math.max(1, reliefs.length), [128, 128, 255, 255]);
-  let ready = 0,
+  array(U.TEX, gl.SRGB8_ALPHA8, texSize, Math.max(1, manifest.textures.length));
+  array(U.NRM, gl.RGBA8, reliefs.length ? texSize : 4, Math.max(1, reliefs.length));
+  let ready = 0, // one bit per colour layer whose image and mip levels are in
+    reliefReady = 0, // the same for the relief maps
     panoOn = 0;
   gl.activeTexture(gl.TEXTURE0 + U.PANO);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([60, 90, 140, 255]));
-  const scratch = document.createElement("canvas");
-  const pen = scratch.getContext("2d", { willReadFrequently: true });
-  async function image(url) {
-    const im = new Image();
-    im.src = url;
-    await im.decode();
-    return im;
-  }
-  function pixels(im, size) {
-    scratch.width = scratch.height = size;
-    pen.drawImage(im, 0, 0, size, size);
-    return pen.getImageData(0, 0, size, size).data;
-  }
-  function layer(unit, index, data, size) {
+  // Images are staged as WebP at two sizes (tex/512, tex/1024), cut-out alpha included, and are decoded by
+  // the browser off the main thread; what is left here is one upload each. The 512 set comes first and is
+  // all a phone ever loads. A desktop puts it in mip level 1 of its 1024 arrays and draws from there, then
+  // fetches the 1024 set when the tiles are in and switches to level 0: full detail a third of the bytes
+  // sooner, full sharpness a moment later. Mip levels are rebuilt once per burst of arrivals, not per image.
+  const first = texSize === 1024 ? 1 : 0; // the mip level the 512 set goes into
+  for (const unit of [U.TEX, U.NRM]) {
     gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, index, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(data.buffer));
-    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    if (unit === U.TEX || reliefs.length) gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BASE_LEVEL, first);
   }
-  // Scans arrive after the first frame; until then every surface shows its flat material colour.
-  const texturesLoaded = Promise.all([
-    ...manifest.textures.map(async (t, k) => {
-      try {
-        const [colour, alpha] = await Promise.all([image(look.textures + t.f), t.a ? image(look.textures + t.a) : null]);
-        const data = pixels(colour, texSize);
-        if (alpha) {
-          // A cut-out: alpha comes from its own grey image. Texels outside the shape, and the specks of
-          // black background some masks let through, take the mean colour of those inside, so neither
-          // they nor the smaller mip levels put dark fringes and dots into the leaves.
-          const mask = pixels(alpha, texSize).slice();
-          const mean = [0, 0, 0];
-          let n = 0;
-          const black = (i) => data[i] + data[i + 1] + data[i + 2] < 36; // atlas background showing inside the mask
-          for (let i = 0; i < data.length; i += 4) {
-            data[i + 3] = mask[i];
-            if (mask[i] > 127 && !black(i)) (n++, (mean[0] += data[i]), (mean[1] += data[i + 1]), (mean[2] += data[i + 2]));
-          }
-          for (let i = 0; i < data.length; i += 4) if (mask[i] < 40 || black(i)) for (let c = 0; c < 3; c++) data[i + c] = mean[c] / Math.max(1, n);
-        }
-        layer(U.TEX, k, data, texSize);
-        ready |= 1 << k;
-        changed();
-      } catch (e) {
-        console.warn("Texture missing: " + t.f);
-      }
-    }),
-    ...reliefs.map((t, k) => image(look.textures + t.f).then((im) => (layer(U.NRM, k, pixels(im, texSize), texSize), changed()), () => {})),
-    image(look.textures + "sky.jpg").then((im) => {
-      gl.activeTexture(gl.TEXTURE0 + U.PANO);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      panoOn = 1;
-      changed();
-    }, () => {}),
-  ]);
+  async function bitmap(size, name) {
+    const response = await fetch(look.textures + size + "/" + name);
+    if (!response.ok) throw Error("Texture missing: " + name);
+    const blob = await response.blob();
+    return createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" }).catch(() => createImageBitmap(blob));
+  }
+  let outstanding = 0,
+    arrived = [0, 0], // layers uploaded and waiting for their mip levels: colour, relief
+    sharp = [0, 0], // layers whose 1024 image is in
+    timer = 0,
+    settled = () => {};
+  function mips() {
+    timer = 0;
+    [U.TEX, U.NRM].forEach((unit, k) => {
+      const count = k ? reliefs.length : manifest.textures.length;
+      // Every layer has its 1024 image: draw from level 0 from now on.
+      const whole = count && sharp[k] === 2 ** count - 1;
+      if (!arrived[k] && !whole) return;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      if (whole) (gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BASE_LEVEL, 0), (sharp[k] = 0));
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+      if (k) reliefReady |= arrived[k];
+      else ready |= arrived[k];
+      arrived[k] = 0;
+    });
+    changed();
+    if (!outstanding) settled();
+  }
+  const track = (job) => {
+    outstanding++;
+    return job
+      .catch((e) => console.warn(e.message))
+      .finally(() => {
+        outstanding--;
+        clearTimeout(timer);
+        timer = setTimeout(mips, outstanding ? 250 : 0);
+      });
+  };
+  function fetchSet(size, level) {
+    const layer = (unit, k, index, name) =>
+      track(
+        bitmap(size, name).then((im) => {
+          gl.activeTexture(gl.TEXTURE0 + unit);
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, index, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, im);
+          im.close();
+          if (level < first) sharp[k] |= 1 << index;
+          else arrived[k] |= 1 << index;
+        }),
+      );
+    manifest.textures.forEach((t, k) => layer(U.TEX, 0, k, t.f));
+    reliefs.forEach((t, k) => layer(U.NRM, 1, k, t.f));
+    track(
+      bitmap(size, "sky.webp").then((im) => {
+        gl.activeTexture(gl.TEXTURE0 + U.PANO);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        panoOn = size;
+        im.close();
+      }),
+    );
+    return new Promise((done) => (settled = done));
+  }
+  // loadTextures() is called once the first picture is up, so images never hold back the shell; until a scan
+  // arrives its surfaces show their flat material colour. sharpenTextures() is called when the tiles are in.
+  let texturesDone;
+  const texturesLoaded = new Promise((done) => (texturesDone = done));
+  const loadTextures = () => fetchSet(512, first).then(texturesDone);
+  const sharpenTextures = () => (first ? fetchSet(1024, 0) : Promise.resolve());
 
   // ---------- geometry ----------
   for (let k = 0; k < 3; k++) gl.vertexAttrib4f(4 + k, +(k === 0), +(k === 1), +(k === 2), 0);
+  let geometry = 0; // bytes of vertex, index and instance data on the GPU
   function buffer(target, data) {
+    geometry += data.byteLength;
     const b = gl.createBuffer();
     gl.bindBuffer(target, b);
     gl.bufferData(target, data, gl.STATIC_DRAW);
@@ -474,21 +511,9 @@ void main(){
     gl.bindVertexArray(null);
     return vao;
   }
-  function parse(bytes) {
-    const view = new DataView(bytes);
-    if (view.getUint32(0, true) !== 0x314c5443) throw Error("Unreadable campus tile");
-    const length = view.getUint32(4, true);
-    const h = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, length)));
-    let at = 8 + length;
-    const v = new Uint8Array(bytes, at, h.nv * 16);
-    at += h.nv * 16;
-    const i = new Uint32Array(bytes, at, h.ni);
-    at += h.ni * 4;
-    return { h, v, i, x: new Float32Array(bytes, at, (h.nx || 0) * 12) };
-  }
-  // A mesh file becomes GPU buffers plus a list of draws: {vao, first, opaque, glass, n, q}.
-  function upload(bytes, library) {
-    const { h, v, i, x } = parse(bytes);
+  // A decoded mesh file ({h, v, i, x} from codec.js) becomes GPU buffers plus a list of draws:
+  // {vao, first, opaque, glass, n, q}.
+  function upload({ h, v, i, x }, library) {
     const vbo = buffer(gl.ARRAY_BUFFER, v),
       ibo = buffer(gl.ELEMENT_ARRAY_BUFFER, i),
       xbo = x.length ? buffer(gl.ARRAY_BUFFER, x) : null;
@@ -510,14 +535,15 @@ void main(){
     mesh.free = () => {
       for (const d of mesh.draws) gl.deleteVertexArray(d.vao);
       for (const b of [vbo, ibo, xbo]) if (b) gl.deleteBuffer(b);
+      geometry -= mesh.memory;
       mesh.draws = [];
     };
     return mesh;
   }
   // The shell is one buffer laid out tile by tile, in blocks that each have their own lattice. The
   // streamer keeps `runs` ([first index, count, block]) and `shapeRuns` (per far tree shape) up to date.
-  function uploadShell(bytes) {
-    const mesh = upload(bytes, null);
+  function uploadShell(parts) {
+    const mesh = upload(parts, null);
     mesh.shellVao = vertexArray(mesh.vbo, mesh.ibo, null, 0);
     mesh.shapeVaos = mesh.protos.map(() => (mesh.xbo ? vertexArray(mesh.vbo, mesh.ibo, mesh.xbo, 0) : null));
     mesh.runs = [];
@@ -594,9 +620,12 @@ void main(){
     targets.frames = [targets.scene, targets.resolve, ...targets.ao];
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
-  // 1 = full size. The page lowers it if frames run slow (see app.js); the next draw resizes the targets.
-  function quality(value) {
+  // 1 = full size. The page lowers it when frames run slow and raises it again when there is room (see
+  // app.js); the next draw resizes the targets. Its last resort is to leave the ambient pass out as well.
+  let ambientOn = true;
+  function quality(value, ambient = true) {
     ratio = value;
+    ambientOn = ambient;
   }
   quality(1);
 
@@ -625,13 +654,14 @@ void main(){
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
     });
-    return { fb, size: shadowSize, c: [0, 0, 0], e: 1, depth: 1, key: "" };
+    return { fb, size: shadowSize, c: [0, 0, 0], e: 1, depth: 1, key: "", content: "", at: 0 };
   });
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   let sceneVersion = 0;
   const changed = () => sceneVersion++;
 
-  const stats = { draws: 0, tris: 0, shadowDraws: 0, shadowPasses: 0 };
+  const tally = () => ({ draws: 0, tris: 0 });
+  const stats = { draws: 0, tris: 0, frames: 0, shadowPasses: 0, stale: 0, gpuMs: 0, passes: { near: tally(), far: tally(), main: tally() } };
   const lattice = (prog, q) => {
     gl.uniform3f(prog.u("uQO"), q[0], q[1], q[2]);
     gl.uniform3f(prog.u("uQS"), q[3], q[4], q[5]);
@@ -645,10 +675,8 @@ void main(){
       const first = (d.first + (glass ? d.opaque : 0)) * 4;
       if (d.n) gl.drawElementsInstanced(gl.TRIANGLES, n, gl.UNSIGNED_INT, first, d.n);
       else gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, first);
-      if (count) {
-        stats.draws++;
-        stats.tris += (n / 3) * (d.n || 1);
-      } else stats.shadowDraws++;
+      count.draws++;
+      count.tris += (n / 3) * (d.n || 1);
     }
   }
   function drawShell(prog, shell, count) {
@@ -657,8 +685,8 @@ void main(){
     for (const [first, n, block] of shell.runs) {
       lattice(prog, shell.h.r[block]);
       gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, first * 4);
-      if (count) (stats.draws++, (stats.tris += n / 3));
-      else stats.shadowDraws++;
+      count.draws++;
+      count.tris += n / 3;
     }
     gl.uniform1i(prog.u("uShell"), 1);
     shell.protos.forEach((p, k) => {
@@ -668,32 +696,69 @@ void main(){
       for (const [first, n] of shell.shapeRuns[k]) {
         instanced(shell.xbo, first);
         gl.drawElementsInstanced(gl.TRIANGLES, p.i[1], gl.UNSIGNED_INT, p.i[0] * 4, n);
-        if (count) (stats.draws++, (stats.tris += (p.i[1] / 3) * n));
-        else stats.shadowDraws++;
+        count.draws++;
+        count.tris += (p.i[1] / 3) * n;
       }
     });
     gl.uniform1i(prog.u("uShell"), 0);
   }
-  const corners = (b) => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [b[k & 1 ? 3 : 0], b[k & 2 ? 4 : 1], b[k & 4 ? 5 : 2]]);
-  function inView(box, view) {
-    const out = [0, 0, 0, 0, 0];
-    for (const c of corners(box)) {
-      const v = [c[0] - view.pos[0], c[1] - view.pos[1], c[2] - view.pos[2]];
-      const d = dot(v, view.forward),
-        x = dot(v, view.right),
-        y = dot(v, view.up);
-      if (d < view.near) out[0]++;
-      if (x > d * view.ax) out[1]++;
-      if (x < -d * view.ax) out[2]++;
-      if (y > d * view.ay) out[3]++;
-      if (y < -d * view.ay) out[4]++;
+  // Is any of the box in the view? (All eight corners beyond one side of the view = no.) No allocation:
+  // this runs for every loaded tile every frame.
+  function inView(b, view) {
+    const p = view.pos,
+      f = view.forward,
+      r = view.right,
+      u = view.up;
+    let behind = 0,
+      right = 0,
+      left = 0,
+      above = 0,
+      below = 0;
+    for (let k = 0; k < 8; k++) {
+      const x = b[k & 1 ? 3 : 0] - p[0],
+        y = b[k & 2 ? 4 : 1] - p[1],
+        z = b[k & 4 ? 5 : 2] - p[2];
+      const d = x * f[0] + y * f[1] + z * f[2],
+        h = x * r[0] + y * r[1] + z * r[2],
+        v = x * u[0] + y * u[1] + z * u[2];
+      if (d < view.near) behind++;
+      if (h > d * view.ax) right++;
+      if (h < -d * view.ax) left++;
+      if (v > d * view.ay) above++;
+      if (v < -d * view.ay) below++;
     }
-    return !out.includes(8);
+    return behind < 8 && right < 8 && left < 8 && above < 8 && below < 8;
   }
-  function shadows(view, scene) {
+  // Does the box, seen from the sun, fall inside a cascade centred on c with half-width e?
+  function inCascade(b, c, e) {
+    let x0 = Infinity,
+      x1 = -Infinity,
+      y0 = Infinity,
+      y1 = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      const px = b[k & 1 ? 3 : 0],
+        py = b[k & 2 ? 4 : 1],
+        pz = b[k & 4 ? 5 : 2];
+      const x = px * lx[0] + py * lx[1] + pz * lx[2],
+        y = px * ly[0] + py * ly[1] + pz * ly[2];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    return x1 >= c[0] - e && x0 <= c[0] + e && y1 >= c[1] - e && y0 <= c[1] + e;
+  }
+  // Where the browser has a GPU clock, one frame in eight is timed for the page's picture-size governor.
+  const clock = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+  // force: bit 0 redraws the sharp cascade whatever its state, bit 1 the wide one (for measuring them).
+  function shadows(view, scene, force) {
     // Size both cascades to the height above the ground: tight when walking, wide from the air.
     const s = Math.max(1, view.height / 12);
     const reach = Math.min(view.focus, 1500);
+    const now = performance.now(),
+      content = [sceneVersion, ready, scene.fade[1]].join();
+    let turn = 1; // at most one cascade is redrawn in a frame
+    stats.stale = 0;
     [look.shadowNear * Math.min(s, 4), look.shadowFar * Math.min(s, 3.2)].forEach((extent, k) => {
       const cas = cascades[k];
       const e = Math.pow(1.25, Math.ceil(Math.log(extent) / Math.log(1.25)));
@@ -703,9 +768,16 @@ void main(){
       // crawl as the camera turns or walks.
       const snap = ((2 * e) / cas.size) * Math.round(cas.size / 24);
       const c = [Math.round(dot(centre, lx) / snap) * snap, Math.round(dot(centre, ly) / snap) * snap, Math.round(dot(centre, sun) / 16) * 16];
-      const key = [e, ...c, sceneVersion, ready, scene.fade[1]].join();
-      if (key === cas.key) return;
-      Object.assign(cas, { key, c, e, depth: e + 260 });
+      const key = [e, ...c].join();
+      const forced = (force >> k) & 1;
+      if (!forced && key === cas.key && content === cas.content) return;
+      // A cascade that has to follow the camera is redrawn at once. One that is only out of date because a
+      // tile or a texture arrived waits a moment, so a burst of arrivals costs one redraw, not one each.
+      const pause = key !== cas.key ? 0 : k ? 400 : 150;
+      if (!forced && (turn < 1 || now - cas.at < pause)) return void stats.stale++;
+      turn--;
+      const count = (stats.passes[k ? "far" : "near"] = tally());
+      Object.assign(cas, { key, content, at: now, c, e, depth: e + 260 });
       gl.bindFramebuffer(gl.FRAMEBUFFER, cas.fb);
       gl.viewport(0, 0, cas.size, cas.size);
       gl.clearDepth(1);
@@ -722,23 +794,8 @@ void main(){
       gl.uniform3fv(P.depth.u("uLy"), ly);
       gl.uniform4f(P.depth.u("uCas"), c[0], c[1], c[2], e);
       gl.uniform1f(P.depth.u("uDepth"), cas.depth);
-      drawShell(P.depth, scene.shell, false);
-      for (const item of scene.tiles) {
-        let x0 = Infinity,
-          x1 = -Infinity,
-          y0 = Infinity,
-          y1 = -Infinity;
-        for (const p of corners(item.box)) {
-          const x = dot(p, lx),
-            y = dot(p, ly);
-          x0 = Math.min(x0, x);
-          x1 = Math.max(x1, x);
-          y0 = Math.min(y0, y);
-          y1 = Math.max(y1, y);
-        }
-        if (x1 < c[0] - e || x0 > c[0] + e || y1 < c[1] - e || y0 > c[1] + e) continue;
-        drawMesh(P.depth, item.mesh, false, false);
-      }
+      drawShell(P.depth, scene.shell, count);
+      for (const item of scene.tiles) if (inCascade(item.box, c, e)) drawMesh(P.depth, item.mesh, false, count);
       stats.shadowPasses++;
     });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -757,24 +814,34 @@ void main(){
     gl.uniform3fv(prog.u("uSun"), sun);
     gl.uniform3fv(prog.u("uHaze"), look.haze);
     gl.uniform3fv(prog.u("uZenith"), look.zenith);
-    gl.uniform3f(prog.u("uSkyP"), panoOn, skyTurn, look.clouds);
+    gl.uniform3f(prog.u("uSkyP"), panoOn ? 1 : 0, skyTurn, look.clouds);
     gl.uniform1i(prog.u("uPano"), U.PANO);
     gl.uniform1f(prog.u("uExposure"), look.exposure);
     gl.uniform2f(prog.u("uGrade"), look.contrast, look.saturation);
   }
 
   // scene: { shell, tiles: [{mesh, box}], fade }. view: pos, forward, right, up, angle, near, far, height, focus.
-  function draw(view, scene) {
+  let sampling = null; // a whole-frame GPU timing in flight: the page's resolution governor reads stats.gpuMs
+  // only: {force, skipScene, skipAmbient} leave parts of the frame out or force shadow redraws, for profile().
+  function draw(view, scene, only = {}) {
     resize();
     view.ay = view.angle;
     view.ax = (view.angle * width) / height;
-    stats.draws = stats.tris = 0;
+    stats.frames++;
+    if (sampling && gl.getQueryParameter(sampling, gl.QUERY_RESULT_AVAILABLE)) {
+      if (!gl.getParameter(clock.GPU_DISJOINT_EXT)) stats.gpuMs = gl.getQueryParameter(sampling, gl.QUERY_RESULT) / 1e6;
+      gl.deleteQuery(sampling);
+      sampling = null;
+    }
+    const sample = clock && !sampling && stats.frames % 8 === 0 ? gl.createQuery() : null;
+    if (sample) gl.beginQuery(clock.TIME_ELAPSED_EXT, sample);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.1, 1);
-    shadows(view, scene);
+    shadows(view, scene, only.force | 0);
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    const count = (stats.passes.main = tally());
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.scene);
     gl.viewport(0, 0, width, height);
     if (clip) {
@@ -794,6 +861,7 @@ void main(){
     ])
       gl.uniform1i(P.scene.u(name), unit);
     gl.uniform1i(P.scene.u("uReady"), ready);
+    gl.uniform1i(P.scene.u("uRelief"), reliefReady);
     gl.uniform1i(P.scene.u("uGlass"), 0);
     gl.uniform1i(P.scene.u("uShell"), 0);
     gl.uniform1i(P.scene.u("uCoverage"), samples > 1 ? 1 : 0);
@@ -810,9 +878,15 @@ void main(){
     gl.uniform4f(P.scene.u("uCas0"), a.c[0], a.c[1], a.c[2], a.e);
     gl.uniform4f(P.scene.u("uCas1"), b.c[0], b.c[1], b.c[2], b.e);
     gl.uniform4f(P.scene.u("uCasD"), a.depth, b.depth, 1 / a.size, 1 / b.size);
-    drawShell(P.scene, scene.shell, true);
+    // Nearest tiles first, so what they hide is rejected by depth before it is shaded; the shell last.
     const seen = scene.tiles.filter((item) => inView(item.box, view));
-    for (const item of seen) drawMesh(P.scene, item.mesh, false, true);
+    const centre = (b, k) => (b[k] + b[k + 3]) / 2 - view.pos[k];
+    for (const item of seen) item.near = Math.hypot(centre(item.box, 0), centre(item.box, 1), centre(item.box, 2));
+    seen.sort((a, b) => a.near - b.near);
+    if (!only.skipScene) {
+      for (const item of seen) drawMesh(P.scene, item.mesh, false, count);
+      drawShell(P.scene, scene.shell, count);
+    }
     gl.bindVertexArray(null);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     gl.useProgram(P.sky);
@@ -825,7 +899,7 @@ void main(){
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
-    for (const item of seen) drawMesh(P.scene, item.mesh, true, true);
+    for (let k = seen.length - 1; k >= 0; k--) drawMesh(P.scene, seen[k].mesh, true, count);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
@@ -836,8 +910,9 @@ void main(){
     gl.disable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.scene);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.resolve);
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | (wantAO ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
-    if (!wantAO) {
+    const ambient = wantAO && ambientOn && !only.skipAmbient;
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | (ambient ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
+    if (!ambient) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.resolve);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -881,7 +956,10 @@ void main(){
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (sample) (gl.endQuery(clock.TIME_ELAPSED_EXT), (sampling = sample));
     stats.seen = seen.length;
+    stats.draws = count.draws;
+    stats.tris = count.tris;
   }
   // Wait for the GPU, for timing a frame honestly.
   const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
@@ -891,5 +969,71 @@ void main(){
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
     return { data, width, height };
   };
-  return { gl, draw, upload, uploadShell, changed, finish, read, quality, version: () => sceneVersion, stats, texturesLoaded, reversed: !!clip, samples };
+  // An estimate of what the page holds on the GPU, in bytes: geometry, textures, shadow maps, render targets.
+  const memory = () => {
+    const layer = (texSize * texSize * 4 * 4) / 3,
+      px = width * height;
+    return geometry + manifest.textures.length * layer + reliefs.length * layer + (panoOn * 2 * panoOn * 4 * 4) / 3 + 2 * shadowSize * shadowSize * 4 + px * 8 * Math.max(1, samples) + px * (wantAO ? 8.5 : 4);
+  };
+  // How many surfaces cover each pixel on average, before depth sorts them out: every triangle of the
+  // view drawn additively into a small target. Tree cards are what pushes this up.
+  let counter = null;
+  function overdraw(view, scene) {
+    counter ??= {
+      prog: program(sceneVS, "#version 300 es\nprecision highp float;out vec4 color;void main(){color=vec4(1./255.);}"),
+      texture: texture2D(U.A, gl.RGBA8, 480, 300, gl.NEAREST),
+    };
+    counter.fb ??= framebuffer(() => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, counter.texture, 0));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, counter.fb);
+    gl.viewport(0, 0, 480, 300);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(counter.prog);
+    camera(counter.prog, view);
+    gl.uniform1i(counter.prog.u("uMats"), U.MATS);
+    gl.uniform1i(counter.prog.u("uShell"), 0);
+    gl.uniform4fv(counter.prog.u("uFade"), scene.fade);
+    const count = tally();
+    drawShell(counter.prog, scene.shell, count);
+    for (const item of scene.tiles) if (inView(item.box, view)) drawMesh(counter.prog, item.mesh, false, count);
+    const data = new Uint8Array(480 * 300 * 4);
+    gl.readPixels(0, 0, 480, 300, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindVertexArray(null);
+    let sum = 0,
+      deep = 0;
+    for (let k = 0; k < data.length; k += 4) (sum += data[k]), (deep += data[k] >= 8 ? 1 : 0);
+    return { layers: +(sum / 144000).toFixed(2), share_over_8_layers: +(deep / 144000).toFixed(3) };
+  }
+  // Where a frame goes: each part timed by drawing with and without it and waiting for the GPU each time
+  // (per-pass GPU clocks are not trustworthy on tile-based GPUs). Milliseconds, main thread and GPU together.
+  function profile(view, scene, frames = 12) {
+    const time = (only) => {
+      draw(view, scene, only);
+      finish();
+      const start = performance.now();
+      for (let k = 0; k < frames; k++) (draw(view, scene, only), finish());
+      return (performance.now() - start) / frames;
+    };
+    const whole = time({}),
+      plain = time({ skipAmbient: true }),
+      bare = time({ skipAmbient: true, skipScene: true }),
+      near = time({ force: 1 }),
+      far = time({ force: 2 }),
+      round = (x) => +Math.max(0, x).toFixed(2);
+    const passes = JSON.parse(JSON.stringify(stats.passes));
+    return {
+      frame_ms: round(whole),
+      part_ms: { scene: round(plain - bare), "ambient shading and composite": round(whole - plain), "clear, sky, resolve": round(bare), "sharp shadow cascade, when redrawn": round(near - whole), "wide shadow cascade, when redrawn": round(far - whole) },
+      passes,
+      overdraw: overdraw(view, scene),
+      canvas: [width, height, samples],
+      gpu_clock_ms: +stats.gpuMs.toFixed(2),
+    };
+  }
+  return { gl, draw, upload, uploadShell, changed, finish, read, quality, memory, profile, loadTextures, sharpenTextures, version: () => sceneVersion, stats, texturesLoaded, reversed: !!clip, samples };
 }

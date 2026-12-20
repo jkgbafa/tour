@@ -2,21 +2,43 @@
 // Distance streaming. The coarse shell (LOD2) is always there; each ground tile swaps in its LOD1
 // file when the camera comes within one radius and its LOD0 file within a smaller one, and gives the
 // memory back beyond a larger radius (hysteresis, so a camera hovering on a boundary does not thrash).
-async function inflate(response) {
-  if (!response.ok) throw Error("Could not load " + response.url);
-  return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-}
-// Hosts drop the odd request (a 503, a blip on mobile data). Try a file a few times before giving up on it.
-async function get(url, signal) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await inflate(await fetch(url, { signal }));
-    } catch (e) {
-      if (e.name === "AbortError" || attempt === 2) throw e;
-      await new Promise((done) => setTimeout(done, 400 * (attempt + 1)));
-    }
+//
+// Files are fetched, inflated and decoded in worker.js; what is left for the main thread is handing the
+// arrays to the GPU, and that is rationed: a few milliseconds a frame, nearest tile first.
+const meshWorker = (() => {
+  try {
+    const worker = new Worker("worker.js?v=e700884277"),
+      waiting = new Map();
+    let next = 1;
+    worker.onmessage = ({ data: { id, parts, error } }) => {
+      const [done, fail] = waiting.get(id) || [];
+      waiting.delete(id);
+      if (error) fail?.(Object.assign(Error(error), error === "AbortError" ? { name: "AbortError" } : {}));
+      else done?.(parts);
+    };
+    worker.onerror = () => {
+      // The worker itself failed to start (blocked script, old browser): fall back to the main thread.
+      meshWorker.send = null;
+      for (const [, [, fail]] of waiting) fail(Error("worker"));
+      waiting.clear();
+    };
+    return {
+      send(url, signal, ground) {
+        return new Promise((done, fail) => {
+          const id = next++;
+          waiting.set(id, [done, fail]);
+          signal?.addEventListener("abort", () => worker.postMessage({ id, cancel: true }));
+          worker.postMessage({ id, url: new URL(url, location.href).href, ground });
+        });
+      },
+    };
+  } catch (e) {
+    return { send: null };
   }
-}
+})();
+// -> {h, v, i, x} for a mesh file, {soup} for the walk mesh.
+const get = (url, signal, ground) =>
+  meshWorker.send ? meshWorker.send(url, signal, ground).catch((e) => (e.message === "worker" ? fetchMesh(url, signal, ground) : Promise.reject(e))) : fetchMesh(url, signal, ground);
 
 // The handful of files the page cannot start without keep trying, with a growing pause, until they arrive.
 async function must(load) {
@@ -30,6 +52,8 @@ async function must(load) {
 }
 
 function createStream(manifest, gpu, base, tune) {
+  // Every data file carries the export's build id, so a new export is never mixed with cached files of the last.
+  const file = (name) => base + name + "?v=" + manifest.build;
   const tiles = manifest.tiles.map((t, order) => ({
     ...t,
     order,
@@ -44,23 +68,27 @@ function createStream(manifest, gpu, base, tune) {
   }));
   const streamed = tiles.filter((t) => t.b[0]);
   const library = [null, null];
+  const arrived = []; // decoded files waiting their turn to go to the GPU
   let shell = null,
     active = 0,
     dirty = true,
+    quiet = false, // nothing wanted, nothing in flight: update() can return at once while the camera rests
+    restedAt = null,
     shapesAt = null; // where the camera was when the far tree shapes were last chosen
   // Trees dissolve into their far shapes over the last stretch before LOD1 ends, and the shapes dissolve
   // into the haze far out: [stand-ins start to go, gone, shapes start to go, gone] in metres.
   const fade = () => [tune.lod1[0] * 0.72, tune.lod1[0] * 0.92, tune.farTrees * 0.75, tune.farTrees];
-  const counters = { fetched: 0, bytes: 0, freed: 0, peak0: 0 };
+  const counters = { fetched: 0, bytes: 0, freed: 0, peak0: 0, workMs: 0, worstMs: 0 };
 
-  const ready = must(() => get(base + manifest.lod2.f)).then((bytes) => {
-      shell = gpu.uploadShell(bytes);
-      dirty = true;
-    });
+  const ready = must(() => get(file(manifest.lod2.f))).then((parts) => {
+    shell = gpu.uploadShell(parts);
+    dirty = true;
+    quiet = false;
+  });
   // A failed download must not be remembered, or every tile at that level would fail for good.
   const lib = (lod) =>
-    (library[lod] ??= get(base + manifest.lib[lod].f)
-      .then((bytes) => gpu.upload(bytes, null))
+    (library[lod] ??= get(file(manifest.lib[lod].f))
+      .then((parts) => gpu.upload(parts, null))
       .catch((e) => {
         library[lod] = null;
         throw e;
@@ -86,16 +114,10 @@ function createStream(manifest, gpu, base, tune) {
     const control = (t.loading[lod] = new AbortController());
     active++;
     try {
-      const [bytes, shared] = await Promise.all([
-        get(base + "t/" + t.key + "." + lod + ".bin", control.signal),
-        lib(lod),
-      ]);
+      const [parts, shared] = await Promise.all([get(file("t/" + t.key + "." + lod + ".bin"), control.signal), lib(lod)]);
       if (t.loading[lod] !== control) return; // no longer wanted
-      t.mesh[lod] = gpu.upload(bytes, shared);
-      counters.fetched++;
-      counters.bytes += t.b[lod];
-      t.fails[lod] = 0;
-      dirty = true;
+      // Decoded, but not on the GPU yet: update() takes it from here, a few milliseconds a frame.
+      await new Promise((done) => arrived.push({ t, lod, control, parts, shared, done }));
     } catch (e) {
       if (e.name !== "AbortError") {
         counters.failed = (counters.failed || 0) + 1;
@@ -107,7 +129,30 @@ function createStream(manifest, gpu, base, tune) {
       active--;
     }
   }
+  // Hand waiting files to the GPU, nearest first, until this frame's allowance is spent (always at least one).
+  function upload() {
+    const start = performance.now();
+    arrived.sort((a, b) => a.t.distance - b.t.distance);
+    while (arrived.length) {
+      const { t, lod, control, parts, shared, done } = arrived.shift();
+      if (t.loading[lod] === control) {
+        t.mesh[lod] = gpu.upload(parts, shared);
+        counters.fetched++;
+        counters.bytes += t.b[lod];
+        t.fails[lod] = 0;
+        dirty = true;
+      }
+      done();
+      if (performance.now() - start >= tune.uploadMs) break;
+    }
+    const spent = performance.now() - start;
+    counters.workMs += spent;
+    counters.worstMs = Math.max(counters.worstMs, spent);
+  }
   function update(eye) {
+    if (quiet && restedAt && eye[0] === restedAt[0] && eye[1] === restedAt[1] && eye[2] === restedAt[2]) return;
+    restedAt = eye.slice();
+    if (arrived.length) upload();
     const [load0, drop0] = tune.lod0,
       [load1, drop1] = tune.lod1;
     for (const t of streamed) {
@@ -165,6 +210,7 @@ function createStream(manifest, gpu, base, tune) {
       if (shell.shapeRuns.some((runs, k) => runs.join() !== before[k])) gpu.changed();
     }
     counters.peak0 = Math.max(counters.peak0, loaded(0).length);
+    quiet = !!shell && !active && !arrived.length && !streamed.some((t) => t.want < 2 && !t.mesh[t.want]);
   }
   const loaded = (lod) => streamed.filter((t) => t.mesh[lod]).map((t) => t.key);
   return {
@@ -174,9 +220,10 @@ function createStream(manifest, gpu, base, tune) {
     counters,
     tiles,
     tune,
+    file,
     scene: () => ({ shell, fade: fade(), tiles: streamed.filter((t) => t.shown < 2).map((t) => ({ mesh: t.mesh[t.shown], box: t.box })) }),
     get busy() {
-      return active > 0 || streamed.some((t) => t.want < 2 && !t.mesh[t.want]);
+      return active > 0 || arrived.length > 0 || streamed.some((t) => t.want < 2 && !t.mesh[t.want]);
     },
     memory: () => streamed.reduce((sum, t) => sum + (t.mesh[0]?.memory || 0) + (t.mesh[1]?.memory || 0), 0),
   };
@@ -184,33 +231,11 @@ function createStream(manifest, gpu, base, tune) {
 
 // Ground following. The exporter keeps every near-horizontal triangle of anything big enough to stand
 // on or bump into; this answers "what is under / over this point" from a coarse grid of them.
-// ponytail: one file for the whole world (about 0.15 MB for the museum). Split it per tile if the
-// campus build pushes it past a few MB.
-function createGround(bytes) {
-  const view = new DataView(bytes);
-  const length = view.getUint32(4, true);
-  const n = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, length))).n;
-  const T = new Float32Array(bytes, 8 + length, n * 9);
-  const CELL = 8,
-    cells = new Map(),
-    big = [];
-  for (let k = 0; k < n; k++) {
-    const o = k * 9;
-    const x0 = Math.min(T[o], T[o + 3], T[o + 6]),
-      x1 = Math.max(T[o], T[o + 3], T[o + 6]),
-      y0 = Math.min(T[o + 1], T[o + 4], T[o + 7]),
-      y1 = Math.max(T[o + 1], T[o + 4], T[o + 7]);
-    if (x1 - x0 > 96 || y1 - y0 > 96) {
-      big.push(k);
-      continue;
-    }
-    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++)
-      for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) {
-        const key = i * 65536 + j;
-        if (!cells.has(key)) cells.set(key, []);
-        cells.get(key).push(k);
-      }
-  }
+// The triangles and the grid over them come ready-made from the worker (codec.js).
+// ponytail: one file for the whole world (0.13 MB for the campus). Split it per tile if a later build
+// pushes it past a megabyte or two.
+function createGround({ soup: T, start, items, big, grid: [i0, j0, nx, ny, CELL] }) {
+  const n = T.length / 9;
   // Every surface over (x, y): [height, +1 facing up | -1 facing down].
   function column(x, y) {
     const hits = [];
@@ -224,8 +249,10 @@ function createGround(bytes) {
       if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) return;
       hits.push([u * T[o + 2] + v * T[o + 5] + (1 - u - v) * T[o + 8], Math.sign(area)]);
     };
-    (cells.get(Math.floor(x / CELL) * 65536 + Math.floor(y / CELL)) || []).forEach(test);
-    big.forEach(test);
+    const i = Math.floor(x / CELL) - i0,
+      j = Math.floor(y / CELL) - j0;
+    if (i >= 0 && j >= 0 && i < nx && j < ny) for (let k = start[i + j * nx], end = start[i + j * nx + 1]; k < end; k++) test(items[k]);
+    for (let k = 0; k < big.length; k++) test(big[k]);
     return hits;
   }
   // Highest surface to stand on that is no higher than `reach`.

@@ -8,7 +8,8 @@ const CAMPUS = {
     lod1: [480, 580], // medium detail (no pikes, ribs, hardware; reduced trees), same pattern
     touch: 0.55, // each lighter step (phones start one step down) uses these radii times this
     farTrees: 2600, // beyond this even the far tree shapes are left out (they fade over the last quarter)
-    fetches: 4, // tile downloads in flight at once
+    fetches: 6, // tile downloads in flight at once
+    uploadMs: 3, // main-thread time a frame may spend handing arrived tiles to the GPU (at least one tile goes)
   },
   look: {
     // Light, in linear RGB. The model is lit as a hazy West African dry-season day: a strong but soft
@@ -36,7 +37,7 @@ const CAMPUS = {
     textureSize: 0, // 0 = automatic (1024, or 512 on touch devices)
     pixelRatio: 2, // most canvas pixels per screen point
     minPixelRatio: 1.5, // on ordinary-density screens render this much larger and scale down (extra smoothing)
-    thinPixels: 0.4, // parts narrower than this many pixels (roof ribs, rails) dissolve instead of shimmering
+    thinPixels: 1.2, // parts are gone by the time they are this many pixels wide (roof ribs, rails): thinner, they break into dashes
     skySunU: 0.6016, // where the sun sits in tex/sky.jpg, as a fraction of its width
     textures: "tex/",
   },

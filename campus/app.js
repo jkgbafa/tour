@@ -48,9 +48,7 @@ let keys = new Set(),
   turnRate = 0;
 const frames = [];
 let frameMs = 16.7,
-  drawMs = 0,
-  slow = 0,
-  quality = 1;
+  drawMs = 0;
 
 // ---------- ground ----------
 const topAt = (x, y) => (ground ? ground.floor(x, y, Infinity) : -Infinity);
@@ -81,10 +79,16 @@ function moveBy(v) {
       if (!inWorld(p)) continue;
       if (mode === "walk") {
         if (!ground) continue;
-        const ahead = p.slice();
-        ahead[axis] += Math.sign(d) * 0.3;
         const g = ground.floor(p[0], p[1], feet + NAV.step);
-        if (!isFinite(g) || ground.solid(p[0], p[1], g + 0.5) !== null || ground.solid(ahead[0], ahead[1], g + 0.5) !== null) continue;
+        if (!isFinite(g)) continue;
+        // Feel ahead a body's width, in steps short enough that a closed door leaf (85 mm) cannot slip between two of them.
+        let blocked = false;
+        for (let reach = 0; reach <= 0.3 && !blocked; reach += 0.075) {
+          const ahead = p.slice();
+          ahead[axis] += Math.sign(d) * reach;
+          blocked = ground.solid(ahead[0], ahead[1], g + 0.5) !== null;
+        }
+        if (blocked) continue;
         feet = g;
       } else if (ground) {
         if (ground.solid(p[0], p[1], p[2]) !== null) continue;
@@ -395,18 +399,37 @@ function readout() {
 let before = 0,
   lastRead = 0,
   rendered = false;
+// Picture size. When frames run long because of the GPU, render fewer pixels within a third of a second
+// (and, at the bottom of the ladder, leave the ambient pass out); when there has been room for a while, try
+// the next step up again. A failed try (slow again straight away) doubles the wait before the next one,
+// so the picture does not pump between sizes.
+const LADDER = [[1, true], [0.8, true], [0.64, true], [0.5, true], [0.5, false]]; // share of full size, ambient pass
+const pace = { step: 0, ema: 16.7, slow: 0, calm: 0, wait: 4000, changed: 0, raised: false, uploading: false };
+function govern(interval, now) {
+  if (pace.uploading || interval > 250) return; // a tile going to the GPU, or the tab coming back, says nothing about the picture's cost
+  pace.ema += (interval - pace.ema) * 0.25;
+  const gpuMs = gpu.stats.gpuMs; // 0 where the browser has no GPU clock: then assume the GPU is what is slow
+  pace.slow = pace.ema > 24 && (!gpuMs || gpuMs > 0.5 * pace.ema) ? pace.slow + 1 : 0;
+  pace.calm = pace.ema < 18 ? pace.calm + interval : 0;
+  const to = (step, raised) => {
+    gpu.quality(...LADDER[(pace.step = step)]);
+    Object.assign(pace, { slow: 0, calm: 0, changed: now, raised });
+    dirty = true;
+  };
+  if (pace.slow >= 12 && pace.step < LADDER.length - 1 && now - pace.changed > 500) {
+    if (pace.raised && now - pace.changed < 3000) pace.wait = Math.min(60000, pace.wait * 2);
+    to(pace.step + 1, false);
+  } else if (pace.step > 0 && pace.calm > pace.wait && now - pace.changed > pace.wait) {
+    const more = (LADDER[pace.step - 1][0] / LADDER[pace.step][0]) ** 2; // how many times the pixels
+    if (!gpuMs || gpuMs * more < 11) to(pace.step - 1, true);
+    else pace.calm = 0; // the GPU clock says the bigger picture would not fit: do not even try
+  }
+}
 function tick(time) {
   const dt = Math.min((time - before) / 1000, 0.1);
   if (rendered) {
     frameMs += (time - before - frameMs) * 0.1;
-    // If the picture keeps taking two screen refreshes or more, render fewer pixels. One way only:
-    // ponytail: no climbing back when the load eases; reload the page for full size.
-    slow = frameMs > 30 ? slow + 1 : 0;
-    if (slow > 90 && quality > 0.6) {
-      gpu.quality((quality *= 0.8));
-      slow = 0;
-      dirty = true;
-    }
+    govern(time - before, time);
     frames.push(time - before);
     if (frames.length > 4000) frames.shift();
   }
@@ -454,14 +477,17 @@ function tick(time) {
     dirty = true;
   }
   if (current && !flight && Math.hypot(camera.pos[0] - current.at[0], camera.pos[1] - current.at[1]) > current.r * 5 + 60) label("Free flight", "Explore");
+  const work = stream.counters.workMs;
   stream.update(camera.pos);
+  pace.uploading = stream.counters.workMs !== work;
+  // Nothing moved, nothing arrived: no picture is drawn, and a still page costs next to nothing.
   rendered = dirty || seen !== gpu.version();
   if (rendered) {
     const start = performance.now();
     gpu.draw(view(), stream.scene());
     drawMs += (performance.now() - start - drawMs) * 0.1;
     seen = gpu.version();
-    dirty = false;
+    dirty = gpu.stats.stale > 0; // a shadow cascade is waiting its turn: come back next frame
   }
   if (!$("stats").hidden && time - lastRead > 250) {
     lastRead = time;
@@ -476,7 +502,8 @@ function tick(time) {
   [manifest, places] = await Promise.all(
     [base + "manifest.json", "places.json"].map((url) =>
       must(() =>
-        fetch(url).then((r) => {
+        // Always checked with the server (a 304 when unchanged): the manifest names the build every other file belongs to.
+        fetch(url, { cache: "no-cache" }).then((r) => {
           if (!r.ok) throw Error("Could not load " + url);
           return r.json();
         }),
@@ -496,13 +523,21 @@ function tick(time) {
   await stream.ready; // the coarse shell is enough for a first picture
   requestAnimationFrame((time) => {
     before = time;
+    performance.mark("first-picture"); // everything it needs is here: campus_perf.py and test_campus.py count the bytes up to this point
     tick(time);
     $("loading").hidden = true;
+    // Only now the images, so they never hold the first picture back; and the walk mesh once the start
+    // view's tiles are in (or after four seconds), since nothing needs it before the visitor moves.
+    const shown = performance.now();
+    const whenTilesAreIn = (then) => (stream.busy && performance.now() - shown < 4000 ? setTimeout(whenTilesAreIn, 150, then) : then());
+    gpu.loadTextures().then(() => whenTilesAreIn(() => (window.campus.sharp = gpu.sharpenTextures())));
+    whenTilesAreIn(() =>
+      must(() => get(stream.file(manifest.ground.f), null, true)).then((parts) => {
+        ground = createGround(parts);
+        dirty = true;
+      }),
+    );
   });
-  must(() => get(base + manifest.ground.f)).then((bytes) => {
-      ground = createGround(bytes);
-      dirty = true;
-    });
   // Hooks for reconstruction/test_campus.py and for scripted screenshots.
   window.campus = {
     manifest,
@@ -537,6 +572,15 @@ function tick(time) {
     moveBy,
     stats: () => ({ lod0: stream.loaded(0).length, lod1: stream.loaded(1).length, draws: gpu.stats.draws, tris: gpu.stats.tris, frame: frameMs, busy: stream.busy, ...stream.counters }),
     nudge: (v) => ((camera.pos = add(camera.pos, v)), (dirty = true)),
+    // For the check that no place opens with the camera inside or right against something: the view a place
+    // starts with, and how far along its line of sight the first solid thing is (up to the place itself).
+    sightline(id) {
+      const { view: v, distance } = frame(places.find((p) => p.id === id));
+      const forward = basis(v).forward;
+      let clear = 0;
+      while (clear < distance && ground.solid(v.pos[0] + forward[0] * clear, v.pos[1] + forward[1] * clear, v.pos[2] + forward[2] * clear) === null) clear += 0.5;
+      return { distance, clear: Math.min(clear, distance) };
+    },
     // Flicker check: draw the view twice, the second time from a hair's breadth to one side (far too
     // little to move anything on screen), and report the largest change in any 16-pixel block, 0..255.
     // Surfaces fighting for the same depth swap pixels between two such frames; steady ones do not.
@@ -572,6 +616,9 @@ function tick(time) {
       this.flickerAt = where; // as fractions of the window, from the top left
       return worst;
     },
+    profile: () => gpu.profile(view(), stream.scene()),
+    pace,
+    govern,
     bench(count = 30) {
       const scene = stream.scene(),
         v = view(),
