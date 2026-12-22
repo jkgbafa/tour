@@ -7,7 +7,7 @@
 // arrays to the GPU, and that is rationed: a few milliseconds a frame, nearest tile first.
 const meshWorker = (() => {
   try {
-    const worker = new Worker("worker.js?v=e700884277"),
+    const worker = new Worker("worker.js"),
       waiting = new Map();
     let next = 1;
     worker.onmessage = ({ data: { id, parts, error } }) => {

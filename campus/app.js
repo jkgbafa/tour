@@ -12,7 +12,7 @@ const mix = (a, b, t) => add(a, mul(sub(b, a), t)),
   ease = (t) => t * t * (3 - 2 * t);
 const angleDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const NAV = CAMPUS.nav,
-  halfFov = () => Math.max(0.46, (0.43 * innerHeight) / innerWidth);
+  halfFov = () => Math.max(0.46, (0.43 * canvas.clientHeight) / canvas.clientWidth);
 function look(pos, target) {
   const [x, y, z] = sub(target, pos);
   return { pos, yaw: Math.atan2(x, y), pitch: Math.atan2(z, Math.hypot(x, y)) };
@@ -194,9 +194,10 @@ function stepFlight(dt) {
 function frame(place) {
   const at = place.at.slice();
   if (at[2] == null) at[2] = isFinite(topAt(at[0], at[1])) ? Math.min(topAt(at[0], at[1]), 40) : 0;
+  if (place.eye) return { view: look(place.eye.slice(), at), at, distance: dist(place.eye, at) };
   const from = place.from || [0.72, -0.69],
     pitch = place.pitch ?? 0.5;
-  const distance = (place.r * 1.2) / Math.min(halfFov(), (halfFov() * innerWidth) / innerHeight);
+  const distance = (place.r * 1.2) / Math.min(halfFov(), (halfFov() * canvas.clientWidth) / canvas.clientHeight);
   const pos = add(at, [from[0] * distance * Math.cos(pitch), from[1] * distance * Math.cos(pitch), distance * Math.sin(pitch)]);
   return { view: look(pos, at), at, distance };
 }
@@ -210,6 +211,12 @@ function label(name, group, id) {
 function visit(id, instant) {
   const place = places.find((p) => p.id === id);
   if (!place) return;
+  // A link copied after changing rooms should never return to the previous wall.
+  const url = new URL(location.href);
+  if (place.home) url.searchParams.delete("visit");
+  else url.searchParams.set("visit", id);
+  history.replaceState(null, "", url);
+  compare(false);
   panel();
   resetMotion();
   label(place.name, place.group, place.id);
@@ -232,46 +239,69 @@ function cancel() {
   label("Free flight", "Explore");
 }
 function panel(open = false, help = false) {
+  if (open) compare(false);
   $("panel").hidden = !open;
   $("menu").setAttribute("aria-expanded", String(open && !help));
   $("heading").textContent = help ? "How to explore" : "Places";
-  $("places").hidden = help;
+  $("directory").hidden = help;
+  if (open) {
+    resetMotion();
+    if (!help) {
+      $("search").value = "";
+      selectGroup(false);
+      if (matchMedia("(pointer:fine)").matches) $("search").focus({ preventScroll: true });
+    }
+  }
   $("instructions").hidden = !help;
   $("panel").scrollTop = 0;
 }
+let otherPlaces = false;
+function selectGroup(other) {
+  otherPlaces = other;
+  $("museums").setAttribute("aria-pressed", String(!other));
+  $("unlabeled").setAttribute("aria-pressed", String(other));
+  listPlaces();
+}
+const searchable = (s) => s.toLowerCase().normalize("NFD").replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 function listPlaces() {
+  const query = searchable($("search").value);
+  const list = $("places");
+  list.replaceChildren();
+  $("groups").hidden = !!query;
   let group;
   for (const place of places) {
-    if (place.group !== group) {
+    if (place.alias) continue;
+    const terms = searchable([place.name, place.group, place.keywords].join(" "));
+    if (query ? !query.split(" ").every((word) => terms.includes(word)) : Boolean(place.unlabeled) !== otherPlaces) continue;
+    if (group !== place.group) {
       const title = document.createElement("small");
       title.textContent = group = place.group;
-      $("places").append(title);
+      list.append(title);
     }
-    const b = document.createElement("button"),
-      text = document.createElement("span");
+    const b = document.createElement("button");
     b.dataset.id = place.id;
-    if (place.tag) {
-      const tag = document.createElement("span");
-      tag.className = "tag";
-      tag.textContent = place.tag;
-      b.append(tag);
-    }
-    text.className = "place-name";
-    text.textContent = place.name;
-    // Say so when the scene has nothing but bare ground there yet (campus areas before the campus build).
-    const reach = place.r + 60;
-    const built = stream.tiles.some((t) => t.b[0] && t.box[0] < place.at[0] + reach && t.box[3] > place.at[0] - reach && t.box[1] < place.at[1] + reach && t.box[4] > place.at[1] - reach);
-    const remark = built ? place.note : "Not modelled yet";
-    if (remark) {
-      const note = document.createElement("em");
-      note.textContent = remark;
-      text.append(note);
-    }
-    b.append(text);
+    b.textContent = place.name;
+    b.toggleAttribute("data-current", current?.id === place.id);
     b.onclick = () => visit(place.id);
-    $("places").append(b);
+    list.append(b);
   }
+  if (!list.childElementCount) {
+    const empty = document.createElement("p");
+    empty.textContent = "No matching places";
+    list.append(empty);
+  }
+  list.scrollTop = 0;
 }
+$("museums").onclick = () => selectGroup(false);
+$("unlabeled").onclick = () => selectGroup(true);
+$("search").oninput = listPlaces;
+$("search").onkeydown = (e) => {
+  if (e.key === "Enter") $("places").querySelector("button")?.click();
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    $("places").querySelector("button")?.focus();
+  }
+};
 
 // ---------- input ----------
 function zoom(amount) {
@@ -315,12 +345,12 @@ canvas.onpointermove = (e) => {
   if (mode === "orbit") {
     if (mouse.pan) {
       const { right, up } = basis(camera);
-      orbit(camera.yaw, camera.pitch, radius, add(pivot, mul(add(mul(right, -x), mul(up, y)), (radius * 2 * halfFov()) / innerHeight)));
+      orbit(camera.yaw, camera.pitch, radius, add(pivot, mul(add(mul(right, -x), mul(up, y)), (radius * 2 * halfFov()) / canvas.clientHeight)));
     } else orbit(camera.yaw - x * 0.005, clamp(camera.pitch - y * 0.0045, -1.52, 1.35), radius);
   } else if (mode === "fly" && !mouse.pan) {
     // Ignore a little cross-axis noise from a mostly straight trackpad drag.
     if (Math.abs(x) > Math.abs(y) * 0.14) camera.yaw += x * 0.004;
-    if (Math.abs(y) > Math.abs(x) * 0.14) moveBy(mul(levelForward(), (-y * clamp(heightAbove(camera.pos) * 0.9, 14, 260) * travel) / innerHeight));
+    if (Math.abs(y) > Math.abs(x) * 0.14) moveBy(mul(levelForward(), (-y * clamp(heightAbove(camera.pos) * 0.9, 14, 260) * travel) / canvas.clientHeight));
     dirty = true;
   } else {
     camera.yaw += x * 0.004;
@@ -335,7 +365,7 @@ canvas.onpointerup = canvas.onpointercancel = (e) => {
 canvas.onwheel = (e) => {
   e.preventDefault();
   cancel();
-  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1);
   if (delta * wheel < 0) wheel = 0;
   wheel = clamp(wheel + delta * 0.0015, -0.42, 0.42);
 };
@@ -356,13 +386,18 @@ for (const [id, direction] of [
   };
 }
 window.onkeydown = (e) => {
-  if (e.metaKey || e.altKey || e.ctrlKey) return;
+  if ($("zoomed").open || e.metaKey || e.altKey || e.ctrlKey) return;
+  if (e.code === "Escape" && e.target === $("search") && e.target.value) { e.preventDefault(); e.target.value = ""; listPlaces(); return; }
+  if (e.code === "Escape" && !$("reference").hidden) return compare(false);
+  if (e.code === "KeyP") compare(false);
   if (e.code === "Escape") {
+    if (!$("choices").hidden) expandDesigns(false);
     document.body.classList.remove("presenting");
     panel();
     cancel();
     return;
   }
+  if (!$("panel").hidden || e.target === $("search")) return;
   if (e.repeat && /^Key[IPH]$/.test(e.code)) return;
   if (e.code === "KeyI") return void ($("stats").hidden = !$("stats").hidden);
   if (e.code === "KeyP") return void (panel(), document.body.classList.toggle("presenting"));
@@ -391,9 +426,171 @@ $("pace-slower").onclick = () => setPace(-1);
 $("pace-faster").onclick = () => setPace(1);
 setPace(0);
 
+// ---------- wall designs ----------
+// A floating picker over each designed wall (the old tour's "Facade options", reconstruction/campus copies its
+// look): numbered buttons, the titles as tooltips, collapsed until opened. It shows for the nearest room whose
+// wall the camera faces from in front, within CAMPUS.designs.near metres and with nothing solid in between,
+// and never in flight. Choices are kept per device and can come from the address bar: ?design=R08:2,R01:1.
+const CHOICES = "campus-designs";
+const parseChoices = (text) => Object.fromEntries((text || "").split(",").map((s) => s.split(":")).filter(([room, n]) => room && /^\d+$/.test(n)).map(([room, n]) => [room, +n]));
+let rooms = [],
+  picked = null, // the room the picker is showing
+  lastView = null;
+function storedChoices() {
+  try {
+    return parseChoices(localStorage.getItem(CHOICES));
+  } catch {
+    return {};
+  }
+}
+function choose(room, n, save) {
+  const r = rooms.find((x) => x.room === room);
+  if (!r || (n !== 0 && !r.options.some((o) => o.n === n))) return false;
+  gpu.choose(room, n);
+  if (save) {
+    try {
+      localStorage.setItem(CHOICES, Object.entries({ ...storedChoices(), [room]: n }).map((e) => e.join(":")).join(","));
+    } catch {}
+    // The address bar says what is on show, so the link can be shared.
+    const url = new URL(location.href),
+      changed = rooms.filter((x) => gpu.chosen[x.room] !== x.options.find((o) => o.default).n);
+    if (changed.length) url.searchParams.set("design", changed.map((x) => x.room + ":" + gpu.chosen[x.room]).join(","));
+    else url.searchParams.delete("design");
+    const place = places.find((p) => p.design === room);
+    if (place) url.searchParams.set("visit", place.id); // and opens at this wall
+    history.replaceState(null, "", url);
+  }
+  if (picked === r) showChoice();
+  return true;
+}
+function showChoice() {
+  const n = gpu.chosen[picked.room];
+  for (const b of $("choices").children) b.setAttribute("aria-pressed", String(+b.dataset.n === n));
+  $("selectedDesign").textContent = n ? String(n) : "Bare";
+  const src = picked.mockups?.[n];
+  $("compare").hidden = !src;
+  if (!src) compare(false);
+  else if (!$("reference").hidden) preview(src);
+  dirty = true;
+}
+function preview(src) {
+  const option = picked.options.find((o) => o.n === gpu.chosen[picked.room]);
+  $("referenceName").textContent = option.title;
+  $("referenceImage").alt = picked.name + " — " + option.title;
+  $("referenceImage").src = src;
+}
+function compare(open) {
+  if (open === !$("reference").hidden) return;
+  if (open) preview(picked.mockups[gpu.chosen[picked.room]]);
+  if ($("zoomed").open) $("zoomed").close();
+  $("reference").hidden = !open;
+  $("compare").setAttribute("aria-expanded", String(open));
+  $("compare").querySelector("span").textContent = open ? "Hide mockup" : "View mockup";
+  document.body.classList.toggle("comparing", open);
+  dirty = true;
+}
+$("compare").onclick = () => compare($("reference").hidden);
+$("dismiss").onclick = () => { compare(false); $("compare").focus(); };
+$("enlarge").onclick = () => {
+  resetMotion();
+  $("largeImage").src = $("referenceImage").src;
+  $("largeImage").alt = $("referenceImage").alt;
+  $("zoomed").showModal();
+};
+$("minimize").onclick = $("largeImage").onclick = () => $("zoomed").close();
+
+function expandDesigns(open) {
+  $("choices").hidden = !open;
+  $("showDesigns").setAttribute("aria-expanded", String(open));
+  if (lastView) placePicker(lastView);
+}
+function buildPicker(r) {
+  picked = r;
+  $("versions").setAttribute("aria-label", "Wall designs · " + (r.name || r.room));
+  $("choices").replaceChildren(
+    ...[{ n: 0, title: "Bare wall" }, ...r.options].map((o) => {
+      const b = document.createElement("button");
+      b.dataset.n = o.n;
+      b.textContent = o.n ? String(o.n) : "Bare";
+      b.title = o.title;
+      b.setAttribute("aria-label", o.n ? "Design " + o.n + " · " + o.title : o.title);
+      b.onclick = () => choose(r.room, o.n, true);
+      return b;
+    }),
+  );
+  showChoice();
+}
+// Is the straight line from the eye to just in front of the wall free of anything solid?
+function inSight(eye, r) {
+  if (!ground) return true;
+  const b = r.box,
+    to = [(b[0] + b[3]) / 2 + r.facing[0] * 0.4, (b[1] + b[4]) / 2 + r.facing[1] * 0.4, (b[2] + b[5]) / 2 + r.facing[2] * 0.4];
+  const length = dist(eye, to);
+  for (let t = 0.5; t < length; t += 0.5) {
+    const p = mix(eye, to, t / length);
+    if (ground.solid(p[0], p[1], p[2]) !== null) return false;
+  }
+  return true;
+}
+function placePicker(v) {
+  lastView = v;
+  const control = $("versions"),
+    dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  let best = null,
+    nearest = Infinity;
+  if (!flight)
+    for (const r of rooms) {
+      // Adjacent doors share a wall. A named stop should never offer its neighbour's designs.
+      if (current?.eye && mode === "orbit" && r.room !== current.design) continue;
+      const centre = r.box.slice(0, 3).map((n, i) => (n + r.box[i + 3]) / 2);
+      const to = sub(centre, v.pos), d = Math.hypot(...to), depth = dot(v.forward, to);
+      if (depth <= 0 || d > CAMPUS.designs.near || dot(to, r.facing) >= 0 || -dot(v.forward, r.facing) <= CAMPUS.designs.facing) continue;
+      const x = dot(v.right, to) * canvas.clientHeight / (depth * v.angle * canvas.clientWidth);
+      const y = dot(v.up, to) / (depth * v.angle);
+      if (Math.abs(x) > 1 || Math.abs(y) > 1) continue;
+      const score = Math.hypot(x, y) + d / 60 - (r.room === current?.design ? 0.15 : 0);
+      if (score < nearest && inSight(v.pos, r)) (best = r), (nearest = score);
+    }
+  if (!best) {
+    compare(false);
+    if (!control.hidden) (control.hidden = true), expandDesigns(false);
+    return;
+  }
+  if (best !== picked) {
+    compare(false);
+    $("choices").hidden = true;
+    $("showDesigns").setAttribute("aria-expanded", "false");
+    buildPicker(best);
+  }
+  control.hidden = false;
+  // Over the anchor, kept clear of the bars at the top and bottom and of the tools on the right.
+  const a = sub(best.anchor, v.pos),
+    depth = dot(a, v.forward),
+    scale = canvas.clientHeight / (2 * v.angle * Math.max(depth, 0.01));
+  const w = control.offsetWidth / 2,
+    h = control.offsetHeight / 2,
+    edge = 10;
+  const top = $("home").getBoundingClientRect().bottom + edge + h,
+    bottom = Math.max(top, (document.querySelector("footer").getBoundingClientRect().top || canvas.clientHeight) - edge - h),
+    tools = document.querySelector(".tools").getBoundingClientRect();
+  let x = clamp(canvas.clientWidth / 2 + scale * dot(a, v.right), edge + w, canvas.clientWidth - edge - w),
+    y = clamp(canvas.clientHeight / 2 - scale * dot(a, v.up), top, bottom);
+  if (x + w > tools.left - edge && x - w < tools.right + edge && y + h > tools.top - edge && y - h < tools.bottom + edge) {
+    if (tools.left - 2 * edge - 2 * w >= edge) x = tools.left - edge - w;
+    else y = Math.max(y, tools.bottom + edge + h);
+  }
+  control.style.left = x + "px";
+  control.style.top = y + "px";
+}
+$("showDesigns").onclick = () => expandDesigns($("choices").hidden);
+
 // ---------- frame ----------
 function view() {
   const v = basis(camera);
+  // Fit a whole display on narrow screens without moving through the wall opposite.
+  if (current?.eye && mode === "orbit") {
+    v.angle = Math.max(v.angle, current.halfWidth * canvas.clientHeight / (dist(current.eye, current.at) * canvas.clientWidth));
+  }
   v.height = heightAbove(camera.pos);
   v.focus = focusDistance(v);
   v.near = clamp(v.height * 0.06, 0.2, 6);
@@ -499,10 +696,12 @@ function tick(time) {
   rendered = dirty || seen !== gpu.version();
   if (rendered) {
     const start = performance.now();
-    gpu.draw(view(), stream.scene());
+    const v = view();
+    gpu.draw(v, stream.scene());
     drawMs += (performance.now() - start - drawMs) * 0.1;
     seen = gpu.version();
-    dirty = gpu.stats.stale > 0; // a shadow cascade is waiting its turn: come back next frame
+    dirty = gpu.stats.stale > 0;
+    if (rooms.length) placePicker(v);
   }
   if (!$("stats").hidden && time - lastRead > 250) {
     lastRead = time;
@@ -527,6 +726,16 @@ function tick(time) {
   );
   gpu = createRenderer(canvas, manifest, CAMPUS.look);
   stream = createStream(manifest, gpu, base, CAMPUS.stream);
+  // Places that belong to one data set (the designed walls) are listed only with it.
+  places = places.filter((p) => !p.data || p.data + "/" === base);
+  rooms = (manifest.designs || []).filter((r) => r.anchor && r.facing && Math.hypot(...r.facing) > 0.5);
+  for (const r of rooms) {
+    const place = places.find((p) => p.design === r.room);
+    r.name = place?.name;
+    r.mockups = place?.mockups;
+  }
+  const asked = { ...storedChoices(), ...parseChoices(query.get("design")) };
+  for (const r of rooms) if (r.room in asked) choose(r.room, asked[r.room], false);
   listPlaces();
   const start = places.find((p) => p.id === query.get("visit")) || places.find((p) => p.home) || places[0];
   const { view: first, at, distance } = frame(start);
@@ -632,6 +841,16 @@ function tick(time) {
       return worst;
     },
     profile: () => gpu.profile(view(), stream.scene()),
+    designs: {
+      rooms,
+      choose: (room, n) => choose(room, n, true),
+      get chosen() {
+        return { ...gpu.chosen };
+      },
+      get showing() {
+        return $("versions").hidden ? null : picked?.room;
+      },
+    },
     pace,
     govern,
     bench(count = 30) {

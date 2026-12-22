@@ -42,6 +42,9 @@ const CAMPUS = {
     textures: "tex/",
   },
   nav: { eye: 1.7, step: 0.5, walk: 2.8, top: 700 },
+  // The wall-design picker shows within `near` metres of a designed wall, when the view direction is at least
+  // this much (a cosine) toward it.
+  designs: { near: 30, facing: 0.5 },
 };
 for (const [key, value] of new URLSearchParams(location.search)) {
   const numbers = value.split(",").map(Number);

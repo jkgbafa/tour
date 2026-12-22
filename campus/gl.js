@@ -211,10 +211,14 @@ void main(){
   vec3 mirror=leaf?vec3(0.):reflection(reflect(-v,n),rough);
   vec3 env=mirror*(f0+(max(vec3(1.-rough),f0)-f0)*pow(1.-nv,5.))*(1.-rough)*(1.-rough)*cavity;
   vec3 c=albedo*(1.-metal)*(uSunC*direct*mix(1.,cavity,.5)+sky)+spec+env;
+  // Broad sky reflection in brushed and gilded reliefs, even in shaded stair bays.
+  c+=sky*albedo*metal*(.32+.32*rough);
   if(uGlass==1){
     float fr=.08+.92*pow(1.-nv,5.);
     c=mix(albedo*.12*(uSkyC+uSunC*.2),mirror,fr)+spec*3.;
-    alpha=mix(.42,.95,fr);
+    // Clear anti-reflective sign glass has two faces in front of the plaster.
+    // Keep the steel mounts and the lettering legible through both surfaces.
+    alpha=mix(rough<.005?.085:.42,.95,fr);
   }
   float fog=1.-exp(-pow(dist*uFog.x,uFog.y));
   color=vec4(tone(mix(c,uHaze,fog)),alpha);
@@ -423,7 +427,12 @@ void main(){
       const whole = count && sharp[k] === 2 ** count - 1;
       if (!arrived[k] && !whole) return;
       gl.activeTexture(gl.TEXTURE0 + unit);
-      if (whole) (gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BASE_LEVEL, 0), (sharp[k] = 0));
+      if (whole) {
+        // If a preview failed to load, the complete full-size array still makes its layer usable.
+        arrived[k] |= sharp[k];
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BASE_LEVEL, 0);
+        sharp[k] = 0;
+      }
       gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
       if (k) reliefReady |= arrived[k];
       else ready |= arrived[k];
@@ -519,11 +528,11 @@ void main(){
       xbo = x.length ? buffer(gl.ARRAY_BUFFER, x) : null;
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     const mesh = { vbo, ibo, xbo, draws: [], protos: h.p || [], h, tris: 0, memory: v.byteLength + i.byteLength + x.byteLength };
-    const add = (source, counts, q, inst) => {
+    const add = (source, counts, q, inst, room, option) => {
       const [first, opaque, glass] = counts;
       if (!opaque && !glass) return;
       const vao = vertexArray(source.vbo, source.ibo, inst ? xbo : null, inst ? inst[0] : 0);
-      mesh.draws.push({ vao, first, opaque, glass, n: inst ? inst[1] : 0, q });
+      mesh.draws.push({ vao, first, opaque, glass, n: inst ? inst[1] : 0, q, room, option });
       mesh.tris += ((opaque + glass) / 3) * (inst ? inst[1] : 1);
     };
     if (h.m) add(mesh, h.m, h.q);
@@ -532,6 +541,7 @@ void main(){
       if (p.l === undefined) add(mesh, p.i, p.q, p.x);
       else add(library, library.protos[p.l].i, library.protos[p.l].q, p.x);
     }
+    for (const [room, option, counts, q] of h.d || []) add(mesh, counts, q, null, room, option); // wall designs: drawn only when chosen
     mesh.free = () => {
       for (const d of mesh.draws) gl.deleteVertexArray(d.vao);
       for (const b of [vbo, ibo, xbo]) if (b) gl.deleteBuffer(b);
@@ -581,9 +591,9 @@ void main(){
   function resize() {
     // On an ordinary-density screen render larger than the window and let the browser scale it down:
     // with the multisampling that is what takes the stair-steps off roof edges and pikes.
-    const scale = Math.min(Math.max(devicePixelRatio, look.minPixelRatio), look.pixelRatio, 2800 / innerWidth) * ratio;
-    const w = Math.round(innerWidth * scale),
-      h = Math.round(innerHeight * scale);
+    const scale = Math.min(Math.max(devicePixelRatio, look.minPixelRatio), look.pixelRatio, 2800 / canvas.clientWidth) * ratio;
+    const w = Math.round(canvas.clientWidth * scale),
+      h = Math.round(canvas.clientHeight * scale);
     if (w === width && h === height) return;
     canvas.width = width = w;
     canvas.height = height = h;
@@ -666,10 +676,17 @@ void main(){
     gl.uniform3f(prog.u("uQO"), q[0], q[1], q[2]);
     gl.uniform3f(prog.u("uQS"), q[3], q[4], q[5]);
   };
+  // Wall designs: the option shown per room (0 = bare wall). Each room starts on its default.
+  const chosen = Object.fromEntries((manifest.designs || []).map((r) => [r.room, r.options.find((o) => o.default).n]));
+  function choose(room, option) {
+    if (chosen[room] === option) return;
+    chosen[room] = option;
+    changed();
+  }
   function drawMesh(prog, mesh, glass, count) {
     for (const d of mesh.draws) {
       const n = glass ? d.glass : d.opaque;
-      if (!n) continue;
+      if (!n || (d.room !== undefined && chosen[d.room] !== d.option)) continue;
       gl.bindVertexArray(d.vao);
       lattice(prog, d.q);
       const first = (d.first + (glass ? d.opaque : 0)) * 4;
@@ -1035,5 +1052,5 @@ void main(){
       gpu_clock_ms: +stats.gpuMs.toFixed(2),
     };
   }
-  return { gl, draw, upload, uploadShell, changed, finish, read, quality, memory, profile, loadTextures, sharpenTextures, version: () => sceneVersion, stats, texturesLoaded, reversed: !!clip, samples };
+  return { gl, draw, upload, uploadShell, changed, choose, chosen, finish, read, quality, memory, profile, loadTextures, sharpenTextures, version: () => sceneVersion, stats, texturesLoaded, reversed: !!clip, samples };
 }
