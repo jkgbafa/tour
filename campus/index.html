@@ -465,6 +465,7 @@
       }
       .reference-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
       .reference-head small { color: #ccc6bf; font-weight: 500; }
+      #referenceRoom { display: none; }
       .reference-head h2 { margin: 3px 0 0; font-size: clamp(18px, 2vw, 30px); letter-spacing: -.04em; }
       #dismiss, #minimize, #enlarge span {
         display: flex; align-items: center; gap: 7px; color: white;
@@ -472,6 +473,18 @@
         box-shadow: 0 2px 18px #0002; border-radius: 32px; padding: 10px 16px;
       }
       #dismiss { padding: 9px; }
+      .photo-actions, #photos { display: flex; align-items: center; gap: 8px; }
+      .photo-actions { justify-content: space-between; flex-wrap: wrap; }
+      #photos button {
+        padding: 0; width: clamp(42px, 4vw, 64px); height: clamp(40px, 3.2vw, 54px);
+        border-radius: 8px; overflow: hidden; opacity: .68;
+      }
+      #photos img { width: 100%; height: 100%; object-fit: cover; }
+      #photos button:hover { opacity: 1; }
+      #photos button[aria-pressed="true"] { outline: 2px solid white; outline-offset: 2px; opacity: 1; }
+      #photos button:focus-visible { box-shadow: 0 0 0 5px #007aff; }
+      #applyPhoto { background: white; color: var(--ink); margin-left: auto; }
+      #applyPhoto:hover { background: #e2e2e2; }
       #enlarge { position: relative; min-height: 0; padding: 0; flex: 1; cursor: zoom-in; border-radius: 0; }
       #enlarge img, #largeImage { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
       #enlarge span, #minimize { position: absolute; right: 12px; bottom: 12px; }
@@ -483,19 +496,20 @@
       body.comparing :is(header,footer) { right: 47%; }
       body.comparing :is(.tools,footer nav,footer .pace,#hint) { display: none; }
       body.comparing h1 { font-size: clamp(20px, 2vw, 32px); max-width: 48vw; }
-      body.comparing #versions { max-width: calc(55vw - 20px); }
+      body.comparing #versions { display: none; }
       @media (max-width: 940px) and (orientation: portrait) {
         body.comparing #scene, body.comparing::after { height: 57%; width: 100%; }
         body.comparing :is(header,footer) { right: 3%; }
         body.comparing footer { display: none; }
-        body.comparing #versions {
-          max-width: calc(100vw - 20px);
-          top: 57% !important;
-          left: 50% !important;
-          transform: translate(-50%, calc(-100% - 8px));
-        }
+        #referenceRoom { display: inline; }
+        #referenceLabel { display: none; }
         #enlarge span { right: 0; bottom: 0; padding: 8px; font-size: 12px; }
-        #reference { width: 100%; height: 43%; top: auto; bottom: 0; padding: 12px; gap: 8px; }
+        #reference { width: 100%; height: 43%; top: auto; bottom: 0; padding: 12px 14px max(14px, env(safe-area-inset-bottom)); gap: 10px; }
+      }
+      @media (max-width: 1050px) {
+        #applyPhoto { font-size: 13px; padding: 12px; }
+        #photos button { width: clamp(33px, 10vw, 42px); height: 38px; }
+        .photo-actions { row-gap: 10px; }
       }
       @media (max-width: 680px) {
         #choices { order: 3; justify-content: center; width: 100%; }
@@ -505,7 +519,9 @@
       }
       @media (max-height: 520px) {
         body.comparing :is(header,footer) { display: none; }
-        body.comparing #versions { top: 29px !important; }
+        #reference { padding: 10px 14px; gap: 8px; }
+        #photos button { width: 34px; height: 34px; }
+        #applyPhoto { font-size: 12px; padding: 10px; }
       }
       #stats {
         left: 3%;
@@ -663,18 +679,22 @@
       <div id="choices" hidden></div>
       <button id="compare" hidden aria-expanded="false" aria-controls="reference">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 4-4 3 3 5-6 5 6"/></svg>
-        <span>View mockup</span>
+        <span>Photos</span>
       </button>
     </div>
     <section id="reference" hidden aria-label="Original mockup">
       <div class="reference-head">
-        <div><small>Original mockup</small><h2 id="referenceName"></h2></div>
+        <div><small id="referenceLabel">Original mockup</small><small id="referenceRoom"></small><h2 id="referenceName" aria-live="polite"></h2></div>
         <button id="dismiss" aria-label="Close mockup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <button id="enlarge" aria-label="Enlarge mockup">
         <img id="referenceImage" alt="" />
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6M20 14v6h-6M4 4l6 6m4 4 6 6"/></svg>Enlarge</span>
       </button>
+      <div class="photo-actions">
+        <div id="photos" role="group" aria-label="Mockup photos"></div>
+        <button id="applyPhoto">Show on wall</button>
+      </div>
     </section>
     <dialog id="zoomed" aria-label="Enlarged mockup">
       <img id="largeImage" alt="" />
@@ -751,9 +771,9 @@
           move faster. On a phone, hold + or − to move.
         </p>
         <p>
-          Choose a room in Places. Open Wall designs to try another option or see the bare wall.
-          View mockup shows the original beside the model. Select the picture to enlarge it.
-          Your design choices stay on this device.
+          Choose a room in Places to see its bare wall alongside any available mockups.
+          Select a thumbnail to browse, or the main photo to enlarge it. Use Show on wall to
+          try a design in 3D. Copy the link to share your selections.
         </p>
         <p>
           Press H for the overview, P to hide the controls, or Esc to return.
@@ -772,8 +792,8 @@
     </div>
     <script src="config.js?v=20261222-3"></script>
     <script src="codec.js?v=20261222-3"></script>
-    <script src="gl.js?v=20261222-3"></script>
+    <script src="gl.js?v=20261222-4"></script>
     <script src="stream.js?v=20261222-3"></script>
-    <script src="app.js?v=20261222-3"></script>
+    <script src="app.js?v=20261222-4"></script>
   </body>
 </html>

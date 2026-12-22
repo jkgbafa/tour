@@ -232,6 +232,7 @@ function visit(id, instant) {
   else url.searchParams.set("visit", id);
   updateAddress(url);
   compare(false);
+  pendingPhotos = place.design;
   panel();
   resetMotion();
   label(place.name, place.group, place.id);
@@ -249,12 +250,13 @@ function visit(id, instant) {
 }
 function cancel() {
   if (!flight) return;
+  pendingPhotos = null;
   flight = null;
   modeTo("fly");
   label("Free flight", "Explore");
 }
 function panel(open = false, help = false) {
-  if (open) compare(false);
+  if (open) { pendingPhotos = null; compare(false); }
   $("panel").hidden = !open;
   $("menu").setAttribute("aria-expanded", String(open && !help));
   $("heading").textContent = help ? "How to explore" : "Places";
@@ -457,33 +459,21 @@ $("pace-faster").onclick = () => setPace(1);
 setPace(0);
 
 // ---------- wall designs ----------
-// A floating picker over each designed wall (the old tour's "Facade options", reconstruction/campus copies its
-// look): numbered buttons, the titles as tooltips, collapsed until opened. It shows for the nearest room whose
-// wall the camera faces from in front, within CAMPUS.designs.near metres and with nothing solid in between,
-// and never in flight. Choices are kept per device and can come from the address bar: ?design=R08:2,R01:1.
-const CHOICES = "campus-designs";
+// A visit opens the photo tray once. Looking around on foot never resizes the view
+// automatically. Only explicit 3D choices travel in a shared URL.
+let pendingPhotos, photo;
 const parseChoices = (text) => Object.fromEntries((text || "").split(",").map((s) => s.split(":")).filter(([room, n]) => room && /^\d+$/.test(n)).map(([room, n]) => [room, +n]));
 let rooms = [],
   picked = null, // the room the picker is showing
   lastView = null;
-function storedChoices() {
-  try {
-    return parseChoices(preferences.get(CHOICES));
-  } catch {
-    return {};
-  }
-}
 function choose(room, n, save) {
   const r = rooms.find((x) => x.room === room);
   if (!r || (n !== 0 && !r.options.some((o) => o.n === n))) return false;
   gpu.choose(room, n);
   if (save) {
-    try {
-      preferences.set(CHOICES, Object.entries({ ...storedChoices(), [room]: n }).map((e) => e.join(":")).join(","));
-    } catch {}
     // The address bar says what is on show, so the link can be shared.
     const url = new URL(location.href),
-      changed = rooms.filter((x) => gpu.chosen[x.room] !== x.options.find((o) => o.default).n);
+      changed = rooms.filter((x) => gpu.chosen[x.room] !== 0);
     if (changed.length) url.searchParams.set("design", changed.map((x) => x.room + ":" + gpu.chosen[x.room]).join(","));
     else url.searchParams.delete("design");
     const place = places.find((p) => p.design === room);
@@ -497,29 +487,46 @@ function showChoice() {
   const n = gpu.chosen[picked.room];
   for (const b of $("choices").children) b.setAttribute("aria-pressed", String(+b.dataset.n === n));
   $("selectedDesign").textContent = n ? String(n) : "Bare";
-  const src = picked.mockups?.[n];
-  $("compare").hidden = !src;
-  if (!src) compare(false);
-  else if (!$("reference").hidden) preview(src);
+  if (picked.mockups?.[n]) photo = n;
+  if (!$("reference").hidden) preview(photo);
   dirty = true;
 }
-function preview(src) {
-  const option = picked.options.find((o) => o.n === gpu.chosen[picked.room]);
+function preview(n) {
+  photo = n;
+  const option = picked.options.find((o) => o.n === n);
   $("referenceName").textContent = option.title;
   $("referenceImage").alt = picked.name + " — " + option.title;
-  $("referenceImage").src = src;
+  if ($("referenceImage").getAttribute("src") !== picked.mockups[n]) $("referenceImage").src = picked.mockups[n];
+  for (const b of $("photos").children) b.setAttribute("aria-pressed", String(+b.dataset.n === n));
+  $("applyPhoto").textContent = gpu.chosen[picked.room] === n ? "Remove from wall" : "Show on wall";
 }
 function compare(open) {
   if (open === !$("reference").hidden) return;
-  if (open) preview(picked.mockups[gpu.chosen[picked.room]]);
+  if (open) {
+    const options = picked.options.filter((o) => picked.mockups?.[o.n]);
+    if (!options.length) return;
+    $("referenceRoom").textContent = picked.name || picked.room;
+    $("photos").hidden = options.length < 2;
+    $("photos").replaceChildren();
+    if (options.length > 1) for (const o of options) {
+      const b = document.createElement("button"), img = new Image();
+      b.dataset.n = o.n;
+      img.alt = b.title = o.title;
+      img.src = picked.mockups[o.n];
+      b.append(img);
+      b.onclick = () => preview(o.n);
+      $("photos").append(b);
+    }
+    preview(photo);
+  }
   if ($("zoomed").open) $("zoomed").close();
   $("reference").hidden = !open;
   $("compare").setAttribute("aria-expanded", String(open));
-  $("compare").querySelector("span").textContent = open ? "Hide mockup" : "View mockup";
   document.body.classList.toggle("comparing", open);
   dirty = true;
 }
-$("compare").onclick = () => compare($("reference").hidden);
+$("applyPhoto").onclick = () => choose(picked.room, gpu.chosen[picked.room] === photo ? 0 : photo, true);
+$("compare").onclick = () => { compare(true); $("dismiss").focus(); };
 $("dismiss").onclick = () => { compare(false); $("compare").focus(); };
 $("enlarge").onclick = () => {
   resetMotion();
@@ -536,6 +543,8 @@ function expandDesigns(open) {
 }
 function buildPicker(r) {
   picked = r;
+  photo = r.options.find((o) => r.mockups?.[o.n])?.n;
+  $("compare").hidden = !photo;
   $("versions").setAttribute("aria-label", "Wall designs · " + (r.name || r.room));
   $("choices").replaceChildren(
     ...[{ n: 0, title: "Bare wall" }, ...r.options].map((o) => {
@@ -593,6 +602,11 @@ function placePicker(v) {
     buildPicker(best);
   }
   control.hidden = false;
+  if (pendingPhotos === best.room && current?.design === best.room && mode === "orbit") {
+    pendingPhotos = null;
+    if (!document.body.classList.contains("presenting")) compare(true);
+  }
+  if (!$("reference").hidden) return;
   // Over the anchor, kept clear of the bars at the top and bottom and of the tools on the right.
   const a = sub(best.anchor, v.pos),
     depth = dot(a, v.forward),
@@ -834,7 +848,7 @@ function animate(time) {
     r.name = place?.name;
     r.mockups = place?.mockups;
   }
-  const asked = { ...storedChoices(), ...parseChoices(query.get("design")) };
+  const asked = parseChoices(query.get("design"));
   for (const r of rooms) if (r.room in asked) choose(r.room, asked[r.room], false);
   listPlaces();
   const start = places.find((p) => p.id === query.get("visit")) || places.find((p) => p.home) || places[0];
@@ -845,6 +859,7 @@ function animate(time) {
   label(start.name, start.group, start.id);
   modeTo("orbit");
   restoreView();
+  pendingPhotos = current?.design;
   await stream.ready; // the coarse shell is enough for a first picture
   requestAnimationFrame((time) => {
     before = time;

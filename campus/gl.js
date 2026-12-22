@@ -694,8 +694,8 @@ void main(){
     gl.uniform3f(prog.u("uQO"), q[0], q[1], q[2]);
     gl.uniform3f(prog.u("uQS"), q[3], q[4], q[5]);
   };
-  // Wall designs: the option shown per room (0 = bare wall). Each room starts on its default.
-  const chosen = Object.fromEntries((manifest.designs || []).map((r) => [r.room, r.options.find((o) => o.default).n]));
+  // Wall designs: the option shown per room (0 = bare wall). Only explicit choices add geometry.
+  const chosen = Object.fromEntries((manifest.designs || []).map((r) => [r.room, 0]));
   function choose(room, option) {
     if (chosen[room] === option) return;
     chosen[room] = option;
