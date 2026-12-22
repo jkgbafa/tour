@@ -14,8 +14,8 @@ function createRenderer(canvas, manifest, look) {
     alpha: false,
     depth: false,
     stencil: false,
-    preserveDrawingBuffer: true,
-    powerPreference: "high-performance",
+    preserveDrawingBuffer: !CAMPUS.lite,
+    powerPreference: CAMPUS.lite ? "default" : "high-performance",
   });
   if (!gl) throw new Error("Enable WebGL 2 in your browser to explore the campus.");
   const coarse = matchMedia("(pointer:coarse)").matches;
@@ -441,40 +441,46 @@ void main(){
     changed();
     if (!outstanding) settled();
   }
-  const track = (job) => {
-    outstanding++;
-    return job
-      .catch((e) => console.warn(e.message))
-      .finally(() => {
-        outstanding--;
-        clearTimeout(timer);
-        timer = setTimeout(mips, outstanding ? 250 : 0);
-      });
-  };
   function fetchSet(size, level) {
-    const layer = (unit, k, index, name) =>
-      track(
-        bitmap(size, name).then((im) => {
-          gl.activeTexture(gl.TEXTURE0 + unit);
-          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, index, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, im);
-          im.close();
-          if (level < first) sharp[k] |= 1 << index;
-          else arrived[k] |= 1 << index;
-        }),
-      );
+    // Bound decoded image memory. Don't launch the entire array alongside the biggest mesh downloads.
+    const jobs = [];
+    const layer = (unit, k, index, name) => jobs.push([name, (im) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, index, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, im);
+      if (level < first) sharp[k] |= 1 << index;
+      else arrived[k] |= 1 << index;
+    }]);
+    jobs.push(["sky.webp", (im) => {
+      gl.activeTexture(gl.TEXTURE0 + U.PANO);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      panoOn = size;
+    }]);
     manifest.textures.forEach((t, k) => layer(U.TEX, 0, k, t.f));
     reliefs.forEach((t, k) => layer(U.NRM, 1, k, t.f));
-    track(
-      bitmap(size, "sky.webp").then((im) => {
-        gl.activeTexture(gl.TEXTURE0 + U.PANO);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
-        gl.generateMipmap(gl.TEXTURE_2D);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        panoOn = size;
-        im.close();
-      }),
-    );
-    return new Promise((done) => (settled = done));
+    outstanding = jobs.length;
+    async function load() {
+      while (jobs.length && !gl.isContextLost()) {
+        const [name, upload] = jobs.shift();
+        let im;
+        try {
+          im = await bitmap(size, name);
+          if (!gl.isContextLost()) upload(im);
+        } catch (e) {
+          console.warn(e.message);
+        } finally {
+          im?.close();
+          outstanding--;
+          clearTimeout(timer);
+          timer = setTimeout(mips, outstanding ? 250 : 0);
+        }
+      }
+    }
+    return new Promise((done) => {
+      settled = done;
+      for (let i = 0; i < (CAMPUS.lite ? 2 : 6); i++) load();
+    });
   }
   // loadTextures() is called once the first picture is up, so images never hold back the shell; until a scan
   // arrives its surfaces show their flat material colour. sharpenTextures() is called when the tiles are in.
@@ -588,20 +594,27 @@ void main(){
     return fb;
   }
   let ratio = 0; // set by quality(): how many canvas pixels per CSS pixel
+  const maxEdge = Math.min(2800, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), gl.getParameter(gl.MAX_TEXTURE_SIZE));
+  const direct = !wantAO && samples <= 1;
   function resize() {
     // On an ordinary-density screen render larger than the window and let the browser scale it down:
     // with the multisampling that is what takes the stair-steps off roof edges and pikes.
-    const scale = Math.min(Math.max(devicePixelRatio, look.minPixelRatio), look.pixelRatio, 2800 / canvas.clientWidth) * ratio;
-    const w = Math.round(canvas.clientWidth * scale),
-      h = Math.round(canvas.clientHeight * scale);
+    const x = Math.max(1, canvas.clientWidth), y = Math.max(1, canvas.clientHeight);
+    const scale = Math.min(Math.max(devicePixelRatio, look.minPixelRatio), look.pixelRatio,
+      maxEdge / Math.max(x, y), Math.sqrt((look.maxPixels || 4800000) / (x * y))) * ratio;
+    const w = Math.max(2, Math.round(x * scale)), h = Math.max(2, Math.round(y * scale));
     if (w === width && h === height) return;
-    canvas.width = width = w;
-    canvas.height = height = h;
     if (targets) {
       for (const t of targets.textures) gl.deleteTexture(t);
       for (const r of targets.buffers) gl.deleteRenderbuffer(r);
       for (const f of targets.frames) gl.deleteFramebuffer(f);
     }
+    // Shrink before growing when rotating a phone, avoiding an intermediate square canvas.
+    if (w < width) canvas.width = w;
+    if (h !== height) canvas.height = h;
+    if (w > width) canvas.width = w;
+    width = w;
+    height = h;
     const rb = (format) => {
       const r = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, r);
@@ -616,6 +629,11 @@ void main(){
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
     });
+    if (direct) {
+      targets.frames = [targets.scene];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
     // The samples are resolved into a texture first: a multisampled target cannot be copied straight to
     // the canvas (its format differs), and the ambient pass needs the depth as a texture anyway.
     const colour = texture2D(U.A, gl.RGBA8, w, h, gl.LINEAR),
@@ -926,10 +944,12 @@ void main(){
     }
     gl.disable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.scene);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.resolve);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, direct ? null : targets.resolve);
     const ambient = wantAO && ambientOn && !only.skipAmbient;
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | (ambient ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
-    if (!ambient) {
+    if (direct) {
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    } else if (!ambient) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.resolve);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -990,7 +1010,7 @@ void main(){
   const memory = () => {
     const layer = (texSize * texSize * 4 * 4) / 3,
       px = width * height;
-    return geometry + manifest.textures.length * layer + reliefs.length * layer + (panoOn * 2 * panoOn * 4 * 4) / 3 + 2 * shadowSize * shadowSize * 4 + px * 8 * Math.max(1, samples) + px * (wantAO ? 8.5 : 4);
+    return geometry + manifest.textures.length * layer + reliefs.length * layer + (panoOn * 2 * panoOn * 4 * 4) / 3 + 2 * shadowSize * shadowSize * 4 + px * 8 * Math.max(1, samples) + px * (direct ? 0 : wantAO ? 8.5 : 4);
   };
   // How many surfaces cover each pixel on average, before depth sorts them out: every triangle of the
   // view drawn additively into a small target. Tree cards are what pushes this up.

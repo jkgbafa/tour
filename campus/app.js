@@ -61,7 +61,8 @@ function focusDistance(view) {
   if (!ground) return view.forward[2] < -0.05 ? clamp((view.pos[2] - 0) / -view.forward[2], 2, 1500) : 400;
   for (let t = 1.5; t < 1500; t += Math.max(0.75, t * 0.04)) {
     const p = add(view.pos, mul(view.forward, t));
-    if (p[2] <= topAt(p[0], p[1])) return t;
+    if (p[2] <= topAt(p[0], p[1]) && (ground.solid(...p) !== null ||
+        ground.floor(p[0], p[1], p[2] + 0.05) >= p[2])) return t;
   }
   return 1500;
 }
@@ -69,10 +70,10 @@ const inWorld = (p) =>
   p[0] > manifest.bounds[0] - 200 && p[0] < manifest.bounds[3] + 200 && p[1] > manifest.bounds[1] - 200 && p[1] < manifest.bounds[4] + 200 && p[2] < NAV.top;
 // Travel speed, set by the owner with the - / + pill or [ and ] (asked for 20 Dec: "faster or slower when I press forward").
 const PACES = [0.25, 0.5, 1, 2, 4, 8];
-let travel = PACES.includes(+localStorage.getItem("campus-pace")) ? +localStorage.getItem("campus-pace") : 1;
+let travel = PACES.includes(+preferences.get("campus-pace")) ? +preferences.get("campus-pace") : 1;
 function setPace(step) {
   travel = PACES[clamp(PACES.indexOf(travel) + step, 0, PACES.length - 1)];
-  localStorage.setItem("campus-pace", travel);
+  preferences.set("campus-pace", travel);
   $("pace-value").textContent = (travel < 1 ? (travel === 0.25 ? "¼" : "½") : travel) + "×";
   $("pace-slower").disabled = travel === PACES[0];
   $("pace-faster").disabled = travel === PACES[PACES.length - 1];
@@ -114,7 +115,16 @@ function moveBy(v) {
 }
 function orbit(yaw, pitch, distance, target = pivot) {
   const pos = sub(target, mul(basis({ yaw, pitch }).forward, distance));
-  if (!inWorld(pos) || pos[2] < topAt(pos[0], pos[1]) + 0.5) return;
+  if (!inWorld(pos)) return;
+  // In the stair tower there can be three floors and a roof above the visitor.
+  // Check the camera's own floor and solid volume, not the top of the building.
+  if (ground && pos[2] < topAt(pos[0], pos[1]) + 0.5) {
+    const floor = ground.floor(pos[0], pos[1], pos[2] + 0.1);
+    if (pos[2] < floor + 0.5 || ground.solid(...pos) !== null) {
+      if (pitch !== camera.pitch && yaw !== camera.yaw) orbit(yaw, camera.pitch, distance, target);
+      return;
+    }
+  }
   camera = { pos, yaw, pitch };
   pivot = target;
   radius = distance;
@@ -208,6 +218,11 @@ function label(name, group, id) {
   $("eyebrow").textContent = group;
   for (const b of $("places").querySelectorAll("button")) b.toggleAttribute("data-current", b.dataset.id === id);
 }
+function updateAddress(url) {
+  if (url.href === location.href) return;
+  // Safari rate-limits rapid history changes. A rejected update must not cancel travel.
+  try { history.replaceState(null, "", url); } catch {}
+}
 function visit(id, instant) {
   const place = places.find((p) => p.id === id);
   if (!place) return;
@@ -215,7 +230,7 @@ function visit(id, instant) {
   const url = new URL(location.href);
   if (place.home) url.searchParams.delete("visit");
   else url.searchParams.set("visit", id);
-  history.replaceState(null, "", url);
+  updateAddress(url);
   compare(false);
   panel();
   resetMotion();
@@ -314,6 +329,7 @@ canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (!$("panel").hidden) return panel();
   wheel = 0;
+  if (points.size >= 2) return;
   canvas.setPointerCapture(e.pointerId);
   points.set(e.pointerId, [e.clientX, e.clientY]);
   if (points.size > 1) {
@@ -330,7 +346,7 @@ canvas.onpointermove = (e) => {
   if (points.size > 1) {
     const d = dist(...points.values());
     cancel();
-    zoom(Math.log(Math.max(1, pinch) / Math.max(1, d)));
+    zoom(clamp(Math.log(Math.max(1, pinch) / Math.max(1, d)), -0.18, 0.18));
     pinch = d;
     return;
   }
@@ -358,9 +374,10 @@ canvas.onpointermove = (e) => {
     dirty = true;
   }
 };
-canvas.onpointerup = canvas.onpointercancel = (e) => {
-  points.delete(e.pointerId);
-  mouse = null;
+canvas.onlostpointercapture = canvas.onpointerup = canvas.onpointercancel = (e) => {
+  if (!points.delete(e.pointerId)) return;
+  const remaining = points.values().next().value;
+  mouse = remaining ? { x: remaining[0], y: remaining[1], pan: false } : null;
 };
 canvas.onwheel = (e) => {
   e.preventDefault();
@@ -416,7 +433,20 @@ window.onblur = () => {
   mouse = null;
   points.clear();
 };
-window.onresize = () => (dirty = true);
+let resizing = 0;
+window.onresize = () => {
+  dirty = true;
+  if (!CAMPUS.lite) return;
+  // Keep the existing frame during address-bar animations and orientation changes.
+  clearTimeout(resizing);
+  resizing = setTimeout(() => { resizing = 0; dirty = true; }, 120);
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    window.onblur();
+    checkpoint();
+  } else dirty = true;
+});
 $("home").onclick = () => visit(places.find((p) => p.home)?.id);
 $("menu").onclick = () => panel(true);
 $("help").onclick = () => panel(true, true);
@@ -438,7 +468,7 @@ let rooms = [],
   lastView = null;
 function storedChoices() {
   try {
-    return parseChoices(localStorage.getItem(CHOICES));
+    return parseChoices(preferences.get(CHOICES));
   } catch {
     return {};
   }
@@ -449,7 +479,7 @@ function choose(room, n, save) {
   gpu.choose(room, n);
   if (save) {
     try {
-      localStorage.setItem(CHOICES, Object.entries({ ...storedChoices(), [room]: n }).map((e) => e.join(":")).join(","));
+      preferences.set(CHOICES, Object.entries({ ...storedChoices(), [room]: n }).map((e) => e.join(":")).join(","));
     } catch {}
     // The address bar says what is on show, so the link can be shared.
     const url = new URL(location.href),
@@ -458,7 +488,7 @@ function choose(room, n, save) {
     else url.searchParams.delete("design");
     const place = places.find((p) => p.design === room);
     if (place) url.searchParams.set("visit", place.id); // and opens at this wall
-    history.replaceState(null, "", url);
+    updateAddress(url);
   }
   if (picked === r) showChoice();
   return true;
@@ -637,7 +667,73 @@ function govern(interval, now) {
     else pace.calm = 0; // the GPU clock says the bigger picture would not fit: do not even try
   }
 }
+// A phone may discard the tab without delivering a WebGL event. Keep a small local checkpoint
+// for that case. Normal loads and shared links still use their requested destination.
+let stopped = false, savedAt = -Infinity;
+function checkpoint() {
+  if (!manifest || !stream || stopped) return;
+  session.set(RESUME, JSON.stringify({
+    href: location.href, build: manifest.build, camera, pivot, radius, mode, feet,
+    place: current?.id, flying: !!flight,
+  }));
+}
+function restoreView() {
+  const recovering = interrupted || session.get("campus-recover") === location.href;
+  session.set("campus-recover", null);
+  if (!recovering) return;
+  let saved;
+  try { saved = JSON.parse(session.get(RESUME)); } catch { return; }
+  if (!saved || saved.href !== location.href || saved.build !== manifest.build || saved.flying) return;
+  const vector = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  if (!vector(saved.camera?.pos) || !vector(saved.pivot) || !["orbit", "walk", "fly"].includes(saved.mode) ||
+      ![saved.camera.yaw, saved.camera.pitch, saved.radius, saved.feet].every(Number.isFinite)) return;
+  ({ camera, pivot, radius, feet } = saved);
+  const place = places.find(p => p.id === saved.place);
+  if (place) label(place.name, place.group, place.id);
+  else label("Free flight", "Explore");
+  modeTo(saved.mode);
+}
+function recover(error) {
+  if (stopped) return;
+  checkpoint();
+  stopped = true;
+  window.onblur();
+  if ($("zoomed").open) $("zoomed").close();
+  $("loading").hidden = false;
+  const retry = $("retry"), now = Date.now();
+  const recent = now - Number(session.get("campus-lost")) < 60000;
+  const stored = session.set("campus-recover", location.href) && session.set(LITE, 2) && session.set("campus-lost", now);
+  retry.onclick = () => {
+    const url = new URL(location.href);
+    if (!stored) url.searchParams.set("lite", "2");
+    location.replace(url.href);
+  };
+  const auto = stored && !recent && !interrupted && !!gpu;
+  $("message").textContent = auto ? "Restoring the tour with lighter graphics…" :
+    !gpu && error ? error.message : "The 3D view paused. Resume with lighter graphics.";
+  retry.hidden = auto;
+  if (auto) setTimeout(() => location.reload(), 350);
+}
+canvas.addEventListener("webglcontextlost", (event) => {
+  event.preventDefault();
+  recover();
+});
 function tick(time) {
+  if (stopped) return;
+  if (document.hidden || resizing || !canvas.clientWidth || !canvas.clientHeight) {
+    before = time;
+    rendered = false;
+    requestAnimationFrame(tick);
+    return;
+  }
+  try {
+    animate(time);
+  } catch (error) {
+    console.error(error);
+    recover(error);
+  }
+}
+function animate(time) {
   const dt = Math.min((time - before) / 1000, 0.1);
   if (rendered) {
     frameMs += (time - before - frameMs) * 0.1;
@@ -702,6 +798,10 @@ function tick(time) {
     seen = gpu.version();
     dirty = gpu.stats.stale > 0;
     if (rooms.length) placePicker(v);
+    if (time - savedAt > 1000) {
+      checkpoint();
+      savedAt = time;
+    }
   }
   if (!$("stats").hidden && time - lastRead > 250) {
     lastRead = time;
@@ -744,11 +844,13 @@ function tick(time) {
   radius = distance;
   label(start.name, start.group, start.id);
   modeTo("orbit");
+  restoreView();
   await stream.ready; // the coarse shell is enough for a first picture
   requestAnimationFrame((time) => {
     before = time;
     performance.mark("first-picture"); // everything it needs is here: campus_perf.py and test_campus.py count the bytes up to this point
     tick(time);
+    if (stopped) return;
     $("loading").hidden = true;
     // Only now the images, so they never hold the first picture back; and the walk mesh once the start
     // view's tiles are in (or after four seconds), since nothing needs it before the visitor moves.
@@ -863,5 +965,5 @@ function tick(time) {
   };
 })().catch((e) => {
   console.error(e);
-  $("message").textContent = e.message;
+  recover(e);
 });

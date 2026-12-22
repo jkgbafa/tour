@@ -27,7 +27,7 @@ const CAMPUS = {
     saturation: 1.2,
     shadowNear: 36, // half-width of the sharp shadow cascade when walking (grows with height)
     shadowFar: 220, // half-width of the wide cascade
-    shadowSize: 0, // 0 = automatic (4096 on desktop, 2048 on touch devices)
+    shadowSize: 0, // 0 = automatic (4096 on desktop, 1024 on touch devices)
     shadowTaps: 16, // 16 = smooth edge, 4 = cheaper
     ao: 0.8, // ambient shading strength, 0 switches the pass off
     aoRadius: 1.0, // metres at ten metres' distance
@@ -52,42 +52,44 @@ for (const [key, value] of new URLSearchParams(location.search)) {
   for (const group of Object.values(CAMPUS))
     if (key in group) group[key] = Array.isArray(group[key]) ? numbers : numbers[0];
 }
-// Lighter modes. Phones and tablets start one step down. If the last visit in this tab ended badly
-// (the browser killed the page for memory, or the graphics context was lost), the reload steps down again.
-// Force a step from the address bar with ?lite=0, 1 or 2.
+// Storage can be disabled in embedded browsers. Navigation must still work there.
+function storage(name) {
+  return {
+    get(key) {
+      try { return window[name].getItem(key); } catch { return null; }
+    },
+    set(key, value) {
+      try {
+        if (value == null) window[name].removeItem(key);
+        else window[name].setItem(key, value);
+        return true;
+      } catch { return false; }
+    },
+  };
+}
+const session = storage("sessionStorage"), preferences = storage("localStorage");
+const RUNNING = "campus-running", LITE = "campus-lite", RESUME = "campus-resume";
+const interrupted = !!session.get(RUNNING);
+const mobile = matchMedia("(any-pointer:coarse)").matches || navigator.maxTouchPoints > 0;
 {
-  const RUNNING = "campus-running",
-    LITE = "campus-lite";
-  let lite = +(sessionStorage.getItem(LITE) || 0);
-  if (sessionStorage.getItem(RUNNING)) lite = Math.min(2, lite + 1);
-  const asked = new URLSearchParams(location.search).get("lite");
-  if (asked !== null) lite = Math.max(0, Math.min(2, +asked || 0));
-  sessionStorage.setItem(LITE, lite);
-  sessionStorage.setItem(RUNNING, "1");
-  const clean = () => sessionStorage.removeItem(RUNNING);
-  addEventListener("pagehide", clean);
-  document.addEventListener("visibilitychange", () => (document.hidden ? clean() : sessionStorage.setItem(RUNNING, "1")));
-  addEventListener("DOMContentLoaded", () =>
-    document.getElementById("scene")?.addEventListener("webglcontextlost", (e) => {
-      e.preventDefault();
-      if (Date.now() - +(sessionStorage.getItem("campus-lost") || 0) < 20000) return; // never loop
-      sessionStorage.setItem("campus-lost", Date.now());
-      sessionStorage.setItem(LITE, Math.min(2, lite + 1));
-      location.reload();
-    }),
-  );
-  const step = Math.min(2, lite + (matchMedia("(pointer:coarse)").matches ? 1 : 0));
-  const touch = CAMPUS.stream.touch;
-  // Step 1 keeps the smooth edges, relief and reflections but drops the ambient pass and the extra
-  // resolution; step 2 also halves the samples, shadow detail and textures and drops the relief maps.
-  const mode = [null, { radius: touch, pixelRatio: 1.4, shadowSize: 2048, shadowTaps: 4 }, { radius: touch * 0.5, pixelRatio: 1, shadowSize: 1024, shadowTaps: 4, textureSize: 512, msaa: 2, relief: 0 }][step];
-  if (mode) {
-    for (const key of ["lod0", "lod1"]) CAMPUS.stream[key] = CAMPUS.stream[key].map((r) => r * mode.radius);
-    CAMPUS.stream.farTrees *= step === 2 ? 0.5 : 0.75;
-    Object.assign(CAMPUS.look, { ao: 0, minPixelRatio: 1, pixelRatio: Math.min(CAMPUS.look.pixelRatio, mode.pixelRatio), shadowTaps: mode.shadowTaps });
-    CAMPUS.look.shadowSize ||= mode.shadowSize;
-    if (mode.textureSize) CAMPUS.look.textureSize ||= mode.textureSize;
-    if (mode.msaa) Object.assign(CAMPUS.look, { msaa: mode.msaa, relief: mode.relief });
-  }
+  // An unclean shutdown or a graphics reset must override even an old ?lite=0 link.
+  const requested = +new URLSearchParams(location.search).get("lite");
+  const step = interrupted ? 2 : Math.min(2, Math.max(mobile ? 1 : 0, +session.get(LITE) || 0, Math.floor(requested) || 0));
+  session.set(LITE, step);
+  session.set(RUNNING, "1");
+  addEventListener("pageshow", () => session.set(RUNNING, "1"));
+  addEventListener("pagehide", () => session.set(RUNNING, null));
   CAMPUS.lite = step;
+  if (step) {
+    const safe = step === 2;
+    const radius = CAMPUS.stream.touch * (safe ? 0.36 : 0.62);
+    for (const key of ["lod0", "lod1"]) CAMPUS.stream[key] = CAMPUS.stream[key].map((r) => r * radius);
+    CAMPUS.stream.farTrees *= safe ? 0.32 : 0.55;
+    CAMPUS.stream.fetches = safe ? 1 : 2;
+    CAMPUS.stream.uploadMs = 1;
+    Object.assign(CAMPUS.look, {
+      ao: 0, minPixelRatio: 1, pixelRatio: safe ? 1 : 1.5, maxPixels: safe ? 500000 : 900000,
+      msaa: 1, shadowSize: safe ? 512 : 1024, shadowTaps: 4, textureSize: 512, relief: safe ? 0 : CAMPUS.look.relief,
+    });
+  }
 }
